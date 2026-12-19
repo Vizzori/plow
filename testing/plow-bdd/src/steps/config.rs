@@ -63,6 +63,8 @@ async fn layered(_w: &mut PlowWorld) {
 
 #[when("a person calls explainConfig for that repository")]
 async fn person_explains(w: &mut PlowWorld) {
+    // Kept for "the journal is unchanged by the read" (test-design.md, question 17).
+    w.remember_journal().await;
     let caller = w.person(ids::MEMBER);
     w.explain(caller, None).await;
 }

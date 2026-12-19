@@ -77,7 +77,11 @@ async fn ended_with_artifact(w: &mut PlowWorld) {
 #[when("the driver calls getAttempt")]
 async fn driver_get_attempt(w: &mut PlowWorld) {
     let attempt = w.var("attempt");
-    w.get_attempt(&attempt).await;
+    w.remember_journal().await;
+    let (caller, driver_run) = w.team_ci_run(json!({}));
+    w.vars.insert("driver-run".into(), driver_run);
+    w.call("GET", &format!("/v1/attempts/{attempt}"), None, caller)
+        .await;
 }
 
 #[then("plow answers 200 with the attempt finished and how it ended")]
@@ -104,6 +108,37 @@ async fn same_answer(w: &mut PlowWorld) {
     let attempt = w.var("attempt");
     let again = w.get_attempt(&attempt).await;
     assert_eq!(again.body, first, "the second read differs");
+}
+
+// The two steps below follow the owner's decision on reads and the journal (test-design.md,
+// question 17): what getAttempt finds ended is recorded as that event, with the caller whose
+// read found it, and a read that finds nothing new adds nothing. The scenario "A driver learns
+// that the attempt ended" carries them once the family docs take that change.
+
+#[then("the journal records the job's end once, with the driver whose read found it")]
+async fn journal_records_end_once(w: &mut PlowWorld) {
+    let attempt = w.var("attempt");
+    let driver = w.var("driver-run");
+    let new = w.journal_rows_since_remembered().await;
+    assert!(
+        new.iter()
+            .any(|r| r.contains(&attempt) && r.contains(&driver)),
+        "no new journal row records the end of {attempt} with the driver's run {driver}; new rows: {new:#?}"
+    );
+}
+
+#[then("a second call returns the same answer and leaves the journal as it was")]
+async fn same_answer_journal_kept(w: &mut PlowWorld) {
+    let first = w.last().body.clone();
+    let attempt = w.var("attempt");
+    w.remember_journal().await;
+    let again = w.get_attempt(&attempt).await;
+    assert_eq!(again.body, first, "the second read differs");
+    let new = w.journal_rows_since_remembered().await;
+    assert!(
+        new.is_empty(),
+        "the second read added to the journal: {new:#?}"
+    );
 }
 
 #[given("a code attempt whose agent tries to read the VM's environment variables")]

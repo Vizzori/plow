@@ -513,6 +513,26 @@ impl PlowWorld {
             .insert("verification-before".into(), verification_of(&r));
     }
 
+    /// Keeps the journal as it stands, as `journal-before`.
+    pub async fn remember_journal(&mut self) {
+        let rows = self.journal_text().await;
+        self.vars.insert(
+            "journal-before".into(),
+            serde_json::to_string(&rows).unwrap_or_default(),
+        );
+    }
+
+    /// The journal's rows that were not there at the last `remember_journal`.
+    pub async fn journal_rows_since_remembered(&mut self) -> Vec<String> {
+        let before: Vec<String> =
+            serde_json::from_str(&self.var("journal-before")).unwrap_or_default();
+        self.journal_text()
+            .await
+            .into_iter()
+            .filter(|r| !before.contains(r))
+            .collect()
+    }
+
     pub fn remember_writes(&mut self) {
         self.vars.insert(
             "push-before".into(),

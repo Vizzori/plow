@@ -253,9 +253,13 @@ a row in the scenario map.
 16. **sluice's admin API under FEAT-2**: FEAT-2 (in flight) changes plow's gateway adapter; the
     fake follows FEAT-0's sluice openapi.yaml, and may need to follow FEAT-2's once it is
     approved.
-17. **The journal and the reads.** Purpose counts getTask and getAttempt among the steps, and
-    PLOW-STEPS-CLI has the journal record every step call; PLOW-TASK-STATES ("A driver reads why
-    a task waits") wants the journal unchanged by getTask. The suite follows the scenario.
+17. **The journal and the reads.** Decided by the owner on 2026-12-19: the journal records every
+    step that acts, and a read, `getTask`, `getAttempt` or `explainConfig`, adds no row of its
+    own; what getAttempt finds ended it records as that event, with the caller whose read found
+    it. The family docs still say both things until the change in
+    `proposals/reads-and-journal.md` is made there through loam; its patch applies to the docs
+    branch as it stands. The suite follows the decision, and already has the step definitions for
+    the two scenarios the change extends.
 18. **The team's chat channel.** PLOW-BUDGETS alerts the team and PLOW-WAITING sends a digest
     to "the team's chat channel the config names", but no port, contract or adapter says how the
     core reaches a chat. The alert scenario is blocked on it.
