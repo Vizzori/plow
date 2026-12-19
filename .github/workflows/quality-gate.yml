@@ -106,7 +106,7 @@ jobs:
       # coverage counts what the black-box tests exercise as well as the unit tests.
       - name: Measure
         run: |
-          source <(cargo llvm-cov show-env --export-prefix)
+          source <(cargo llvm-cov show-env --sh)
           cargo llvm-cov clean --workspace
           cargo build --locked -p plow-core -p plow-daemon -p sealed-core-check
           cargo test --locked --workspace --exclude plow-bdd || true
@@ -114,11 +114,11 @@ jobs:
           cargo llvm-cov report --lcov --output-path lcov.info \
             --ignore-filename-regex '(testing|tools)/'
           cargo llvm-cov report --summary-only --ignore-filename-regex '(testing|tools)/' | tee coverage.txt
+          cargo llvm-cov report --summary-only --ignore-filename-regex '(testing|tools)/' --json > cov.json
       - name: Enforce the threshold once the implementation lands
         run: |
           enforce=$(sed -n 's/^enforce *= *\(true\|false\).*/\1/p' coverage.toml)
           min=$(sed -n 's/^min_lines_percent *= *\([0-9]*\).*/\1/p' coverage.toml)
-          cargo llvm-cov report --summary-only --ignore-filename-regex '(testing|tools)/' --json > cov.json
           pct=$(python3 -c "import json;print(json.load(open('cov.json'))['data'][0]['totals']['lines']['percent'])")
           echo "core line coverage: ${pct}% (threshold ${min}%, enforced: ${enforce})"
           if [ "$enforce" = "true" ]; then
