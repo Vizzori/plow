@@ -6,8 +6,10 @@
 //!
 //! - `plow-core migrate --config <file>` applies the journal's migrations under the migration
 //!   role and exits;
-//! - `plow-core serve --config <file>` serves the steps API, the inputs server and, when the
-//!   deployment switches it on, the daemon, on the addresses the config names.
+//! - `plow-core serve --config <file>` serves the steps API and the inputs server on the
+//!   addresses the config names (the daemon is the client's `plow-daemon`, not the core);
+//! - `plow-core machine-token issue --config <file> --identity <name>` issues the token of a
+//!   machine identity the config names and prints it once (OQ-43's default).
 
 use anyhow::{bail, Context, Result};
 use axum::{
@@ -22,7 +24,6 @@ use serde::Deserialize;
 struct Listen {
     core: String,
     inputs: String,
-    daemon: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -81,12 +82,6 @@ fn inputs_routes() -> Router {
         .fallback(not_implemented)
 }
 
-fn daemon_routes() -> Router {
-    Router::new()
-        .route("/v1/events/{adapter}", post(not_implemented))
-        .fallback(not_implemented)
-}
-
 async fn serve(addr: &str, app: Router) -> Result<()> {
     let listener = tokio::net::TcpListener::bind(addr)
         .await
@@ -109,16 +104,13 @@ async fn main() -> Result<()> {
             eprintln!("plow-core phase 1 stub: every operation answers 501 not implemented");
             let core = serve(&config.listen.core, core_routes());
             let inputs = serve(&config.listen.inputs, inputs_routes());
-            match config.listen.daemon {
-                Some(daemon) => {
-                    tokio::try_join!(core, inputs, serve(&daemon, daemon_routes()))?;
-                }
-                None => {
-                    tokio::try_join!(core, inputs)?;
-                }
-            }
+            tokio::try_join!(core, inputs)?;
             Ok(())
         }
-        _ => bail!("usage: plow-core (migrate|serve) --config <file>"),
+        Some("machine-token") => {
+            read_config(&args)?;
+            bail!("plow-core phase 1 stub: machine-token issue is not implemented")
+        }
+        _ => bail!("usage: plow-core (migrate|serve|machine-token issue) --config <file>"),
     }
 }

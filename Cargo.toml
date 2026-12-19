@@ -5,6 +5,8 @@ members = [
     "core/plow-protocol",
     "core/plow-ports",
     "core/plow-core",
+    # The client: no rights (the steps CLI comes in batch 6).
+    "client/plow-daemon",
     # Test infrastructure. Nothing here ships in the core image.
     "testing/plow-memhost",
     "testing/plow-fakes",

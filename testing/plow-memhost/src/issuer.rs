@@ -66,6 +66,12 @@ pub struct RunKey {
     key: SigningKey,
 }
 
+impl std::fmt::Debug for RunKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "RunKey({})", self.public_b64())
+    }
+}
+
 impl Default for RunKey {
     fn default() -> Self {
         Self::new()

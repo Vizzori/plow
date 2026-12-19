@@ -1,0 +1,133 @@
+# plow's quality gate (decision 0020): rustfmt, clippy with warnings as errors, the unit tests,
+# the sealed-core dependency check, the black-box integration suite with a machine-readable
+# report, and a coverage threshold over the core.
+#
+# Phase 1 (tests before implementation): the core is a stub that answers every operation with
+# 501 not implemented, so the `integration` job is expected to be red until the implementation
+# lands. Nothing here skips, disables or weakens a test to get green.
+name: quality-gate
+
+on:
+  pull_request:
+  push:
+    branches: [main, "claude/**"]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
+jobs:
+  fmt:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup show active-toolchain
+      - run: cargo fmt --all --check
+
+  clippy:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+  unit:
+    name: unit tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      # Every test but the black-box integration suite: unit tests of the core's crates, the
+      # sealed-core check's tests and the port conformance suite against the in-memory host.
+      - run: cargo test --workspace --exclude plow-bdd --locked
+
+  sealed-core:
+    name: sealed core dependency check
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      # A core crate depends only on core crates, plumb's crates and external crates pinned in
+      # Cargo.lock. Branch protection must require this job (decision 0003).
+      - run: cargo run --locked -p sealed-core-check -- --config sealed-core.toml
+
+  integration:
+    name: integration suite (expected red in phase 1)
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: plow
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s --health-timeout 2s --health-retries 30
+    env:
+      PLOW_TEST_DATABASE_URL: postgres://postgres:plow@127.0.0.1:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --locked -p plow-core -p plow-daemon
+      - run: cargo test --locked -p plow-bdd --test integration
+      - name: Upload the JUnit and Cucumber JSON reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: integration-report
+          path: testing/plow-bdd/reports/
+          if-no-files-found: error
+
+  coverage:
+    name: coverage of the core
+    runs-on: ubuntu-24.04
+    needs: [unit]
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: plow
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s --health-timeout 2s --health-retries 30
+    env:
+      PLOW_TEST_DATABASE_URL: postgres://postgres:plow@127.0.0.1:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov
+      # The core binary is built instrumented, and the integration suite drives it, so the
+      # coverage counts what the black-box tests exercise as well as the unit tests.
+      - name: Measure
+        run: |
+          source <(cargo llvm-cov show-env --export-prefix)
+          cargo llvm-cov clean --workspace
+          cargo build --locked -p plow-core -p plow-daemon
+          cargo test --locked --workspace --exclude plow-bdd || true
+          cargo test --locked -p plow-bdd --test integration || true
+          cargo llvm-cov report --lcov --output-path lcov.info \
+            --ignore-filename-regex '(testing|tools)/'
+          cargo llvm-cov report --summary-only --ignore-filename-regex '(testing|tools)/' | tee coverage.txt
+      - name: Enforce the threshold once the implementation lands
+        run: |
+          enforce=$(sed -n 's/^enforce *= *\(true\|false\).*/\1/p' coverage.toml)
+          min=$(sed -n 's/^min_lines_percent *= *\([0-9]*\).*/\1/p' coverage.toml)
+          cargo llvm-cov report --summary-only --ignore-filename-regex '(testing|tools)/' --json > cov.json
+          pct=$(python3 -c "import json;print(json.load(open('cov.json'))['data'][0]['totals']['lines']['percent'])")
+          echo "core line coverage: ${pct}% (threshold ${min}%, enforced: ${enforce})"
+          if [ "$enforce" = "true" ]; then
+            python3 -c "import sys; sys.exit(0 if float('$pct') >= float('$min') else 1)"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coverage
+          path: |
+            lcov.info
+            coverage.txt

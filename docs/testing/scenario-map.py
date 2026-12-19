@@ -1,0 +1,136 @@
+#!/usr/bin/env python3
+"""Builds docs/testing/scenario-map.md from FEAT-0's plow requirements.
+
+Usage: python3 docs/testing/scenario-map.py <docs-checkout> > docs/testing/scenario-map.md
+
+The classification below is the test design's; the scenario list is read from the docs, so a
+scenario added or renamed upstream shows here as unclassified instead of silently vanishing.
+"""
+import sys, pathlib
+
+docs = pathlib.Path(sys.argv[1]) / "features/FEAT-0-founding-the-product-family/specs/plow"
+
+def scenarios():
+    for f in ("spec.md", "arch.spec.md"):
+        req = None
+        for line in (docs / f).read_text().splitlines():
+            if line.startswith("Requirement-ID:"):
+                req = line.split(":", 1)[1].strip()
+            elif line.startswith("#### Scenario: "):
+                yield req, line[len("#### Scenario: "):].strip()
+
+# Batches, in the order the tests are written (reconciled with `loam tasks` once loam runs).
+BATCH = {
+    1: "core: journal, task and attempt states, config resolver, run proof and step runs, callers, conformance",
+    2: "intake, attempts, budgets and sluice, no progress, ports",
+    3: "provide, validate, verify, apply",
+    4: "review, merge, reconcile, commands, waiting",
+    5: "sweep, events and the daemon, metrics gate",
+    6: "the client: steps CLI",
+    7: "the agent image, the VM and the CI package",
+}
+
+REQ = {  # requirement -> (batch, default level)
+    "PLOW-ARCH-JOURNAL": (1, "integration"),
+    "PLOW-TASK-STATES": (1, "integration"),
+    "PLOW-ATTEMPT-STATES": (1, "integration"),
+    "PLOW-CONFIG-EXPLAIN": (1, "integration"),
+    "PLOW-CAPABILITIES": (1, "integration"),
+    "PLOW-RUN-PROOF": (1, "integration"),
+    "PLOW-STEP-RUNS": (1, "integration"),
+    "PLOW-CI-CALLERS": (1, "integration"),
+    "PLOW-ARCH-SEALED-CORE": (1, "integration"),
+    "PLOW-ARCH-ADAPTER-CONFORMANCE": (1, "conformance"),
+    "PLOW-ARCH-READ-FROM-BASE": (2, "integration"),
+    "PLOW-INTAKE": (2, "integration"),
+    "PLOW-ATTEMPT": (2, "integration"),
+    "PLOW-BUDGETS": (2, "integration"),
+    "PLOW-NO-PROGRESS": (2, "integration"),
+    "PLOW-PORTS": (2, "integration"),
+    "PLOW-PORT-CODE-HOST": (2, "integration"),
+    "PLOW-PORT-CI": (2, "integration"),
+    "PLOW-PORT-TRACKER": (2, "integration"),
+    "PLOW-ARCH-DRIVER": (2, "integration"),
+    "PLOW-PROVIDE": (3, "integration"),
+    "PLOW-VALIDATE": (3, "integration"),
+    "PLOW-VERIFY": (3, "integration"),
+    "PLOW-APPLY": (3, "integration"),
+    "PLOW-ARCH-VERDICT-BEFORE-PUSH": (3, "integration"),
+    "PLOW-ARCH-PROTECTED-PATHS": (3, "integration"),
+    "PLOW-ARCH-SINGLE-WRITER": (3, "integration"),
+    "PLOW-REVIEW": (4, "integration"),
+    "PLOW-MERGE": (4, "integration"),
+    "PLOW-RECONCILE": (4, "integration"),
+    "PLOW-COMMANDS": (4, "integration"),
+    "PLOW-WAITING": (4, "integration"),
+    "PLOW-ARCH-NO-APPROVAL": (4, "integration"),
+    "PLOW-ARCH-RECONCILE": (4, "integration"),
+    "PLOW-ARCH-PLUMB-INTEGRATOR": (4, "integration"),
+    "PLOW-SWEEP": (5, "integration"),
+    "PLOW-EVENT-INTAKE": (5, "integration"),
+    "PLOW-EVENTS": (5, "integration"),
+    "PLOW-GATE": (5, "integration"),
+    "PLOW-ARCH-GATE": (5, "component (metrics gate binary)"),
+    "PLOW-STEPS-CLI": (6, "integration (CLI binary against the core)"),
+    "PLOW-CLI-COMMANDS": (6, "integration (CLI binary against the core)"),
+    "PLOW-ARCH-NO-KEY-IN-VM": (7, "component (agent image in a VM)"),
+    "PLOW-ARCH-VERSION-SET": (None, "rig"),
+    "PLOW-ARCH-GATEWAY-ADAPTER": (None, "contract"),
+}
+
+PLUMB_LIB = "blocked: plumb's library (model-free checks, spec-source adapters) has no designed interface yet (FEAT-1 Q19)"
+MODEL_FREE = "blocked: the verdict needs plumb's model-free checks (FEAT-1 Q19)"
+OVERRIDES = {  # (requirement, scenario) -> (level or None, status note)
+    ("PLOW-ARCH-SEALED-CORE", "An import from the client fails the required check"): ("quality gate (unit tests of tools/sealed-core-check + required CI job)", "written"),
+    ("PLOW-ARCH-SEALED-CORE", "A file outside the core that changes it needs a core owner"): ("repository setting (CODEOWNERS + branch protection)", "written as CODEOWNERS; enforcement is a GitHub setting a maintainer turns on"),
+    ("PLOW-ARCH-SEALED-CORE", "A core image outside the version set is not admitted"): (None, "deferred: the trusted side's admission is the platform's deployment, out of scope (FEAT-0 Scope)"),
+    ("PLOW-ARCH-ADAPTER-CONFORMANCE", "The core runs with no vendor"): ("integration", "needs intake (plumb's spec-source adapters) and a signed verdict (model-free checks): " + PLUMB_LIB),
+    ("PLOW-ARCH-ADAPTER-CONFORMANCE", "A profile that takes an id from a path is not loaded"): ("integration", "written"),
+    ("PLOW-ARCH-ADAPTER-CONFORMANCE", "An adapter without a markup list writes no agent text"): ("integration", "batch 3: needs an applied attempt, hence a signed verdict: " + MODEL_FREE),
+    ("PLOW-ARCH-ADAPTER-CONFORMANCE", "A command in agent text runs nothing"): ("integration", "batch 3: " + MODEL_FREE),
+    ("PLOW-ARCH-ADAPTER-CONFORMANCE", "A command in an issue the bot-applier opens runs nothing"): ("integration", "batch 4"),
+    ("PLOW-INTAKE", "Calls that intake refuses"): (None, "partly blocked: the rows on adapter output (schema, spec tool version) need plumb's spec-source adapters; the other rows are written"),
+    ("PLOW-ARCH-READ-FROM-BASE", "loam runs without network or rights"): (None, PLUMB_LIB),
+    ("PLOW-ARCH-READ-FROM-BASE", "Output of an unpinned spec tool version is refused"): (None, PLUMB_LIB),
+    ("PLOW-ARCH-READ-FROM-BASE", "The attempt branch cannot change the spec it is judged by"): (None, "spec read through plumb's adapters at the base SHA: " + PLUMB_LIB),
+    ("PLOW-ARCH-PROTECTED-PATHS", "The adapter's folder is protected"): (None, "the spec-source adapter names its folders: " + PLUMB_LIB),
+    ("PLOW-ARCH-PLUMB-INTEGRATOR", "The library is the pinned version"): (None, PLUMB_LIB),
+    ("PLOW-VALIDATE", "A clean patch gets a signed verdict"): (None, MODEL_FREE),
+    ("PLOW-VALIDATE", "An ignore file in the patch does not hide a secret"): (None, "the secrets check and SAST/SCA scanners: " + MODEL_FREE),
+    ("PLOW-SWEEP", "Units that vanished without a merge call a person"): (None, "re-reads units through the adapter: " + PLUMB_LIB),
+    ("PLOW-ARCH-SINGLE-WRITER", "Only the bot-applier asks for bot tokens"): ("integration (fake secret manager)", "batch 3"),
+    ("PLOW-ARCH-SINGLE-WRITER", "A bot token outlives no write"): ("integration (fake secret manager)", "batch 3"),
+    ("PLOW-ARCH-VERSION-SET", "A failing contract test blocks the tag"): (None, "deferred: the rig needs released loam, plumb and sluice to pin"),
+    ("PLOW-ARCH-VERSION-SET", "A green run tags the version set"): (None, "deferred: the rig needs released loam, plumb and sluice to pin"),
+}
+for sc in ("The core cannot rewrite the journal", "A rewritten row breaks the chain outside the host"):
+    OVERRIDES[("PLOW-ARCH-JOURNAL", sc)] = ("integration (plus the journal's database)", "written")
+
+DOWNSTREAM_OF_VERDICT = {"PLOW-APPLY", "PLOW-VERIFY", "PLOW-MERGE", "PLOW-RECONCILE", "PLOW-ARCH-VERDICT-BEFORE-PUSH"}
+
+def classify(req, sc):
+    batch, level = REQ.get(req, (None, "?"))
+    if req == "PLOW-ARCH-GATEWAY-ADAPTER":
+        return batch, level, "deferred: FEAT-2 (in flight) replaces this requirement"
+    if (req, sc) in OVERRIDES:
+        lv, note = OVERRIDES[(req, sc)]
+        return batch, lv or level, note
+    if batch is None:
+        return batch, level, "deferred"
+    note = "written" if batch == 1 else f"batch {batch}"
+    if req in DOWNSTREAM_OF_VERDICT:
+        note += "; its arrangement needs a signed verdict, so it goes green only with plumb's model-free checks (FEAT-1 Q19)"
+    return batch, level, note
+
+rows = list(scenarios())
+print("# plow: FEAT-0 scenario-to-test map\n")
+print("Generated by `docs/testing/scenario-map.py` from the family docs (branch `claude/trusting-fermi-yomwpf`).")
+print(f"{len(rows)} scenarios. Batches:\n")
+for b, d in BATCH.items():
+    print(f"- **{b}** — {d}")
+print("\nLevels: *integration* is black-box, through openapi.yaml against the built `plow-core`, a real Postgres and the fakes; *conformance* runs the port conformance suite (`testing/plow-conformance`); *quality gate* is a required CI check. Every scenario not marked otherwise is integration-level.\n")
+print("| # | Requirement | Scenario | Batch | Level | Status |")
+print("|---|---|---|---|---|---|")
+for i, (req, sc) in enumerate(rows, 1):
+    b, lv, note = classify(req, sc)
+    print(f"| {i} | {req} | {sc} | {b if b else '—'} | {lv} | {note} |")
