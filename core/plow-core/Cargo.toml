@@ -1,0 +1,24 @@
+[package]
+name = "plow-core"
+version = "0.0.0"
+description = "plow's sealed core: the steps API, the journal and state machine, the config resolver, the inputs server, the validator, the verdict signer, the bot-applier and the reconciler. Phase 1: a stub that answers every operation with not implemented."
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "plow-core"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+axum = "0.8"
+plow-ports = { path = "../plow-ports" }
+plow-protocol = { path = "../plow-protocol" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal"] }
+toml = "0.9"
+
+[lints]
+workspace = true

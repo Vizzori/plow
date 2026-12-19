@@ -1,0 +1,12 @@
+# The dependency-check config of the sealed core (decisions 0003 and 0020).
+# CODEOWNERS covers this file: a change to it changes what the core may depend on.
+
+# Every workspace crate under this directory is a core crate.
+core_dir = "core"
+
+# plumb's crates, which a core crate may depend on at the version the version set pins.
+# plumb's library does not exist yet (FEAT-1's Q19); its crate names are added when it ships.
+plumb_crates = []
+
+# External crates come only from this registry, pinned in Cargo.lock (`cargo metadata --locked`).
+allowed_registries = ["registry+https://github.com/rust-lang/crates.io-index"]

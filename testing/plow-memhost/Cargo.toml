@@ -1,0 +1,26 @@
+[package]
+name = "plow-memhost"
+version = "0.0.0"
+description = "The in-memory host: one fake that serves every port and event intake, gives each kind of run proof and lets a test arrange and inspect every host fact (PLOW-ARCH-ADAPTER-CONFORMANCE). Test infrastructure; never part of the core image."
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow = "1"
+async-trait = "0.1"
+axum = "0.8"
+base64 = "0.22"
+ed25519-dalek = { version = "2", features = ["pkcs8", "rand_core"] }
+hmac = "0.12"
+jsonwebtoken = "9"
+plow-ports = { path = "../../core/plow-ports" }
+plow-protocol = { path = "../../core/plow-protocol" }
+rand = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "sync"] }
+
+[lints]
+workspace = true
