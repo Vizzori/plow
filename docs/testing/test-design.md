@@ -168,6 +168,24 @@ with an explicit BLOCKED:
 - three read the spec through plumb's adapters;
 - one alerts the team on a chat channel that no port reaches.
 
+## Batch 3 as it stands
+
+32 scenarios: PLOW-PROVIDE, PLOW-VALIDATE, PLOW-VERIFY, PLOW-APPLY, PLOW-ARCH-VERDICT-BEFORE-PUSH,
+PLOW-ARCH-PROTECTED-PATHS and PLOW-ARCH-SINGLE-WRITER. One scenario moved: "The patch's code can
+report nothing and reach nothing" goes to batch 7, because the verify job's second part, its
+network and its environment are the CI package's. All 32 are red against the stub. 28 fail on
+behaviour (intake answers 501, so no arrangement gets a task). 4 fail with an explicit BLOCKED:
+
+- the Kiro adapter's own folders, which plumb's spec-source adapter names;
+- the signing key that never leaves the signer, which needs the core's process layout;
+- the two bot-token scenarios, which need the secret manager and a way to revoke or rotate a
+  bot token.
+
+What batch 3 added to the fakes: the in-memory host can lose the answer to one push after
+making it (`lose_next_push_answer`), so that the bot-applier must read the branch's head back
+instead of pushing again; and a pushed patch that does not apply no longer moves the branch
+before the host refuses it.
+
 ## Open questions met while writing the tests
 
 These are the owner's; the tests build to the default stated here, and each is a seam above or
@@ -227,6 +245,25 @@ a row in the scenario map.
     values (`signed`, a field named like `execution`), not for column names.
 21. **How a `/plow retry` reaches a task with no pull request.** Where the code host serves the
     tracker, the suite comments on the task's issue; otherwise a person's own postCommand text.
+22. **When the unit's checkbox turns to `[x]`.** PLOW-ARCH-PROTECTED-PATHS lets the core's change
+    turn a unit's checkbox, but no requirement says when the core makes it. The suite expects it
+    on the task's pull request once verify and review are recorded.
+23. **Where the bot-applier reads the patch from.** "A patch changed after signing is not
+    pushed" can only be arranged black-box by replacing the attempt run's artifact after the
+    verdict. The suite assumes the bot-applier reads the patch from the artifact again at
+    apply. If the core keeps its own copy from validate, the scenario needs a seam into that
+    copy instead.
+24. **The core's process layout.** PLOW-ARCH-VERDICT-BEFORE-PUSH keeps the signing key with the
+    signer only, and PLOW-ARCH-SINGLE-WRITER runs the bot-applier as its own process with its
+    own database role; no requirement or contract says which processes the core has or how a
+    test can see where a key is loaded. The signing-key scenario is blocked on it.
+25. **The secret manager.** PLOW-ARCH-SINGLE-WRITER has the bot-applier take a short-lived bot
+    token from the secret manager for each write and revoke or rotate it through the platform
+    adapter; no port, contract or fake describes either, and OQ-45 sets the ceiling of a
+    token's life. The two bot-token scenarios are blocked on it.
+26. **How the verify run fetches its bundle.** The verify inputs give the bundle as a
+    `FileRef` with an `href`; the suite assumes the run downloads it with its run proof, and
+    that the same `href` without the proof is refused (401 or 403).
 
 ## How to run
 

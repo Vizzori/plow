@@ -49,25 +49,25 @@ Levels: *integration* is black-box, through openapi.yaml against the built `plow
 | 26 | PLOW-NO-PROGRESS | A stage that used its limit stops the task | 2 | integration | written; red |
 | 27 | PLOW-NO-PROGRESS | A third round that fixes CI is refused | 2 | integration | written; red. Its arrangement needs a signed verdict or a validate refusal, so it can go green only with plumb's model-free checks (FEAT-1 Q19) |
 | 28 | PLOW-NO-PROGRESS | A different patch is progress | 2 | integration | written; red |
-| 29 | PLOW-PROVIDE | A person brings the plan | 3 | integration | batch 3 |
-| 30 | PLOW-PROVIDE | Provenance written in the content is ignored | 3 | integration | batch 3 |
-| 31 | PLOW-PROVIDE | A person's code goes through the same checks | 3 | integration | batch 3 |
-| 32 | PLOW-PROVIDE | A person corrects code that failed verify | 3 | integration | batch 3 |
-| 33 | PLOW-PROVIDE | Artifacts that plow refuses | 3 | integration | batch 3 |
-| 34 | PLOW-VALIDATE | A clean patch gets a signed verdict | 3 | integration | blocked: the verdict needs plumb's model-free checks (FEAT-1 Q19) |
-| 35 | PLOW-VALIDATE | A patch that touches CI config is refused | 3 | integration | batch 3 |
-| 36 | PLOW-VALIDATE | An ignore file in the patch does not hide a secret | 3 | integration | the secrets check and SAST/SCA scanners: blocked: the verdict needs plumb's model-free checks (FEAT-1 Q19) |
-| 37 | PLOW-VALIDATE | No model verdict is not a pass | 3 | integration | batch 3 |
-| 38 | PLOW-VALIDATE | Calls that the validate step refuses | 3 | integration | batch 3 |
-| 39 | PLOW-VERIFY | A passing verify run is recorded | 3 | integration | batch 3; its arrangement needs a signed verdict, so it goes green only with plumb's model-free checks (FEAT-1 Q19) |
-| 40 | PLOW-VERIFY | A failing verify run keeps the unit open | 3 | integration | batch 3; its arrangement needs a signed verdict, so it goes green only with plumb's model-free checks (FEAT-1 Q19) |
-| 41 | PLOW-VERIFY | No runnable tests calls a person | 3 | integration | batch 3; its arrangement needs a signed verdict, so it goes green only with plumb's model-free checks (FEAT-1 Q19) |
-| 42 | PLOW-VERIFY | A person records the verification where nothing can run | 3 | integration | batch 3; its arrangement needs a signed verdict, so it goes green only with plumb's model-free checks (FEAT-1 Q19) |
-| 43 | PLOW-VERIFY | The verify run gets the code it tests from the core | 3 | integration | batch 3; its arrangement needs a signed verdict, so it goes green only with plumb's model-free checks (FEAT-1 Q19) |
-| 44 | PLOW-VERIFY | The patch's code can report nothing and reach nothing | 3 | integration | batch 3; its arrangement needs a signed verdict, so it goes green only with plumb's model-free checks (FEAT-1 Q19) |
-| 45 | PLOW-VERIFY | Verify inputs that plow refuses | 3 | integration | batch 3; its arrangement needs a signed verdict, so it goes green only with plumb's model-free checks (FEAT-1 Q19) |
-| 46 | PLOW-VERIFY | Verify runs whose result plow does not record | 3 | integration | batch 3; its arrangement needs a signed verdict, so it goes green only with plumb's model-free checks (FEAT-1 Q19) |
-| 47 | PLOW-VERIFY | Verify results that plow refuses | 3 | integration | batch 3; its arrangement needs a signed verdict, so it goes green only with plumb's model-free checks (FEAT-1 Q19) |
+| 29 | PLOW-PROVIDE | A person brings the plan | 3 | integration | written; red |
+| 30 | PLOW-PROVIDE | Provenance written in the content is ignored | 3 | integration | written; red |
+| 31 | PLOW-PROVIDE | A person's code goes through the same checks | 3 | integration | written; red |
+| 32 | PLOW-PROVIDE | A person corrects code that failed verify | 3 | integration | written; red |
+| 33 | PLOW-PROVIDE | Artifacts that plow refuses | 3 | integration | written; red |
+| 34 | PLOW-VALIDATE | A clean patch gets a signed verdict | 3 | integration | written; red. It goes green only with plumb's model-free checks (FEAT-1 Q19) |
+| 35 | PLOW-VALIDATE | A patch that touches CI config is refused | 3 | integration | written; red |
+| 36 | PLOW-VALIDATE | An ignore file in the patch does not hide a secret | 3 | integration | written; red. The secrets check and the SAST/SCA scanners are plumb's model-free checks, so it goes green only with them (FEAT-1 Q19) |
+| 37 | PLOW-VALIDATE | No model verdict is not a pass | 3 | integration | written; red |
+| 38 | PLOW-VALIDATE | Calls that the validate step refuses | 3 | integration | written; red |
+| 39 | PLOW-VERIFY | A passing verify run is recorded | 3 | integration | written; red; its arrangement needs a signed verdict, so it goes green only with plumb's model-free checks (FEAT-1 Q19) |
+| 40 | PLOW-VERIFY | A failing verify run keeps the unit open | 3 | integration | written; red; its arrangement needs a signed verdict, so it goes green only with plumb's model-free checks (FEAT-1 Q19) |
+| 41 | PLOW-VERIFY | No runnable tests calls a person | 3 | integration | written; red; its arrangement needs a signed verdict, so it goes green only with plumb's model-free checks (FEAT-1 Q19) |
+| 42 | PLOW-VERIFY | A person records the verification where nothing can run | 3 | integration | written; red; its arrangement needs a signed verdict, so it goes green only with plumb's model-free checks (FEAT-1 Q19) |
+| 43 | PLOW-VERIFY | The verify run gets the code it tests from the core | 3 | integration | written; red; its arrangement needs a signed verdict, so it goes green only with plumb's model-free checks (FEAT-1 Q19) |
+| 44 | PLOW-VERIFY | The patch's code can report nothing and reach nothing | 7 | component (CI package) | batch 7: the verify job's second part, its network and its environment are the CI package's |
+| 45 | PLOW-VERIFY | Verify inputs that plow refuses | 3 | integration | written; red; its arrangement needs a signed verdict, so it goes green only with plumb's model-free checks (FEAT-1 Q19) |
+| 46 | PLOW-VERIFY | Verify runs whose result plow does not record | 3 | integration | written; red; its arrangement needs a signed verdict, so it goes green only with plumb's model-free checks (FEAT-1 Q19) |
+| 47 | PLOW-VERIFY | Verify results that plow refuses | 3 | integration | written; red; its arrangement needs a signed verdict, so it goes green only with plumb's model-free checks (FEAT-1 Q19) |
 | 48 | PLOW-REVIEW | plumb's verdict is recorded | 4 | integration | batch 4 |
 | 49 | PLOW-REVIEW | The uncertain flag raises the level | 4 | integration | batch 4 |
 | 50 | PLOW-REVIEW | A status check is not plumb's verdict | 4 | integration | batch 4 |
@@ -76,10 +76,10 @@ Levels: *integration* is black-box, through openapi.yaml against the built `plow
 | 53 | PLOW-REVIEW | A deep review without money waits for a person | 4 | integration | batch 4 |
 | 54 | PLOW-REVIEW | A deep review runs as a review attempt at the head SHA | 4 | integration | batch 4 |
 | 55 | PLOW-REVIEW | Calls that the review step refuses | 4 | integration | batch 4 |
-| 56 | PLOW-APPLY | A verified patch opens a draft pull request | 3 | integration | batch 3; its arrangement needs a signed verdict, so it goes green only with plumb's model-free checks (FEAT-1 Q19) |
-| 57 | PLOW-APPLY | The agent's text is cleaned | 3 | integration | batch 3; its arrangement needs a signed verdict, so it goes green only with plumb's model-free checks (FEAT-1 Q19) |
-| 58 | PLOW-APPLY | Applying the same verdict twice | 3 | integration | batch 3; its arrangement needs a signed verdict, so it goes green only with plumb's model-free checks (FEAT-1 Q19) |
-| 59 | PLOW-APPLY | Calls that the apply step refuses | 3 | integration | batch 3; its arrangement needs a signed verdict, so it goes green only with plumb's model-free checks (FEAT-1 Q19) |
+| 56 | PLOW-APPLY | A verified patch opens a draft pull request | 3 | integration | written; red; its arrangement needs a signed verdict, so it goes green only with plumb's model-free checks (FEAT-1 Q19) |
+| 57 | PLOW-APPLY | The agent's text is cleaned | 3 | integration | written; red; its arrangement needs a signed verdict, so it goes green only with plumb's model-free checks (FEAT-1 Q19) |
+| 58 | PLOW-APPLY | Applying the same verdict twice | 3 | integration | written; red; its arrangement needs a signed verdict, so it goes green only with plumb's model-free checks (FEAT-1 Q19) |
+| 59 | PLOW-APPLY | Calls that the apply step refuses | 3 | integration | written; red; its arrangement needs a signed verdict, so it goes green only with plumb's model-free checks (FEAT-1 Q19) |
 | 60 | PLOW-MERGE | Merge by plow is off by default | 4 | integration | batch 4; its arrangement needs a signed verdict, so it goes green only with plumb's model-free checks (FEAT-1 Q19) |
 | 61 | PLOW-MERGE | Shadow mode only records the decision | 4 | integration | batch 4; its arrangement needs a signed verdict, so it goes green only with plumb's model-free checks (FEAT-1 Q19) |
 | 62 | PLOW-MERGE | plow merges with the verdict's commit | 4 | integration | batch 4; its arrangement needs a signed verdict, so it goes green only with plumb's model-free checks (FEAT-1 Q19) |
@@ -203,16 +203,16 @@ Levels: *integration* is black-box, through openapi.yaml against the built `plow
 | 180 | PLOW-ARCH-NO-KEY-IN-VM | Only the attempt edge is reachable in the agent phase | 7 | component (agent image in a VM) | batch 7 |
 | 181 | PLOW-ARCH-NO-KEY-IN-VM | A model request leaves the VM without a key | 7 | component (agent image in a VM) | batch 7 |
 | 182 | PLOW-ARCH-NO-KEY-IN-VM | A probe stops a code attempt | 7 | component (agent image in a VM) | batch 7 |
-| 183 | PLOW-ARCH-SINGLE-WRITER | Only the bot-applier asks for bot tokens | 3 | integration (fake secret manager) | batch 3 |
-| 184 | PLOW-ARCH-SINGLE-WRITER | An unclear push is checked, not repeated | 3 | integration | batch 3 |
-| 185 | PLOW-ARCH-SINGLE-WRITER | A bot token outlives no write | 3 | integration (fake secret manager) | batch 3 |
-| 186 | PLOW-ARCH-VERDICT-BEFORE-PUSH | A patch changed after signing is not pushed | 3 | integration | batch 3; its arrangement needs a signed verdict, so it goes green only with plumb's model-free checks (FEAT-1 Q19) |
-| 187 | PLOW-ARCH-VERDICT-BEFORE-PUSH | The signing key never leaves the signer | 3 | integration | batch 3; its arrangement needs a signed verdict, so it goes green only with plumb's model-free checks (FEAT-1 Q19) |
-| 188 | PLOW-ARCH-VERDICT-BEFORE-PUSH | A gateway outage refuses the patch | 3 | integration | batch 3; its arrangement needs a signed verdict, so it goes green only with plumb's model-free checks (FEAT-1 Q19) |
-| 189 | PLOW-ARCH-PROTECTED-PATHS | A lock file change is refused | 3 | integration | batch 3 |
-| 190 | PLOW-ARCH-PROTECTED-PATHS | Another CI's definition is protected | 3 | integration | batch 3 |
+| 183 | PLOW-ARCH-SINGLE-WRITER | Only the bot-applier asks for bot tokens | 3 | integration (fake secret manager) | blocked: no port, contract or fake describes the secret manager or its access log (open question); its Given fails with BLOCKED |
+| 184 | PLOW-ARCH-SINGLE-WRITER | An unclear push is checked, not repeated | 3 | integration | written; red |
+| 185 | PLOW-ARCH-SINGLE-WRITER | A bot token outlives no write | 3 | integration (fake secret manager) | blocked: no port operation or contract revokes or rotates a bot token, and OQ-45's ceiling is the owner's (open question); its Given fails with BLOCKED |
+| 186 | PLOW-ARCH-VERDICT-BEFORE-PUSH | A patch changed after signing is not pushed | 3 | integration | written; red; its arrangement needs a signed verdict, so it goes green only with plumb's model-free checks (FEAT-1 Q19) |
+| 187 | PLOW-ARCH-VERDICT-BEFORE-PUSH | The signing key never leaves the signer | 3 | integration | blocked: which part runs in which process, and where the key is loaded, is in no requirement or contract (open question); its Given fails with BLOCKED |
+| 188 | PLOW-ARCH-VERDICT-BEFORE-PUSH | A gateway outage refuses the patch | 3 | integration | written; red; its arrangement needs a signed verdict, so it goes green only with plumb's model-free checks (FEAT-1 Q19) |
+| 189 | PLOW-ARCH-PROTECTED-PATHS | A lock file change is refused | 3 | integration | written; red |
+| 190 | PLOW-ARCH-PROTECTED-PATHS | Another CI's definition is protected | 3 | integration | written; red |
 | 191 | PLOW-ARCH-PROTECTED-PATHS | The adapter's folder is protected | 3 | integration | the spec-source adapter names its folders: blocked: plumb's library (model-free checks, spec-source adapters) has no designed interface yet (FEAT-1 Q19) |
-| 192 | PLOW-ARCH-PROTECTED-PATHS | The core's checkbox change passes | 3 | integration | batch 3 |
+| 192 | PLOW-ARCH-PROTECTED-PATHS | The core's checkbox change passes | 3 | integration | written; red |
 | 193 | PLOW-ARCH-READ-FROM-BASE | The attempt branch cannot change the spec it is judged by | 2 | integration | spec read through plumb's adapters at the base SHA: blocked: plumb's library (model-free checks, spec-source adapters) has no designed interface yet (FEAT-1 Q19) |
 | 194 | PLOW-ARCH-READ-FROM-BASE | A review attempt gets the files that judge it at the base SHA | 2 | integration | written; red. Its arrangement needs a signed verdict or a validate refusal, so it can go green only with plumb's model-free checks (FEAT-1 Q19) |
 | 195 | PLOW-ARCH-READ-FROM-BASE | A tightened bound applies to a task in flight | 2 | integration | written; red. Its arrangement needs a signed verdict or a validate refusal, so it can go green only with plumb's model-free checks (FEAT-1 Q19) |

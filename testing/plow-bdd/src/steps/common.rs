@@ -235,11 +235,14 @@ fn check_naming(r: &Response, rest: &str, expect: Option<&str>) {
         r.body.get("message").and_then(Value::as_str).unwrap_or("")
     );
     if let Some(e) = expect {
-        assert!(
-            text.contains(e),
-            "the refusal does not name {e:?} ({what}); {}",
-            r.describe()
-        );
+        // Several names a refusal must all carry are separated by `|`.
+        for part in e.split('|') {
+            assert!(
+                text.contains(part),
+                "the refusal does not name {part:?} ({what}); {}",
+                r.describe()
+            );
+        }
         return;
     }
     let has_details = r
@@ -449,6 +452,8 @@ async fn nothing_merged(w: &mut PlowWorld) {
 
 #[then("the attempt's verification is unchanged")]
 async fn verification_unchanged(w: &mut PlowWorld) {
+    let side = w.vars.get("side-failures").cloned().unwrap_or_default();
+    assert!(side.is_empty(), "{side}");
     let attempt = w.var("attempt");
     let before = w.var("verification-before");
     let r = w.get_attempt(&attempt).await;

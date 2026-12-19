@@ -96,6 +96,8 @@ const MOVED: &[(&str, u8)] = &[
     ),
     ("The same task with and without the daemon", 5),
     ("A step run applies with and without the daemon", 5),
+    // The verify job's second part, its network and its environment are the CI package's (batch 7).
+    ("The patch's code can report nothing and reach nothing", 7),
 ];
 
 fn requirement_id(description: Option<&str>) -> Option<String> {

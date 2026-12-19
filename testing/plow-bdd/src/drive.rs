@@ -247,6 +247,28 @@ impl PlowWorld {
     /// A validate, apply or merge step: the driver asks for the step run, the core starts it,
     /// the run proves itself, claims its step ticket and calls the step with both.
     pub async fn run_step(&mut self, attempt: &str, step: &str) -> Response {
+        self.run_step_keep(attempt, step).await.2
+    }
+
+    /// The same, and the proof and the step ticket the run holds, so that the run can call
+    /// again.
+    pub async fn run_step_keep(
+        &mut self,
+        attempt: &str,
+        step: &str,
+    ) -> (RunCredential, String, Response) {
+        let (cred, ticket, args) = self.claim_step(attempt, step).await;
+        let r = self.call_step(attempt, step, &cred, &ticket, &args).await;
+        (cred, ticket, r)
+    }
+
+    /// The driver asks for the step run, the core starts it, and the run proves itself and
+    /// claims its step ticket. Gives the proof, the ticket and what the step acts on.
+    pub async fn claim_step(
+        &mut self,
+        attempt: &str,
+        step: &str,
+    ) -> (RunCredential, String, Value) {
         let r = self.request_step(attempt, step).await;
         assert_eq!(
             r.status,
@@ -270,9 +292,21 @@ impl PlowWorld {
             .unwrap_or(Value::Null);
         self.vars.insert(format!("{step}-ticket"), ticket.clone());
         self.vars.insert(format!("{step}-run"), run.id.clone());
+        (cred, ticket, args)
+    }
+
+    /// A step run calls its step with its proof and its step ticket.
+    pub async fn call_step(
+        &mut self,
+        attempt: &str,
+        step: &str,
+        cred: &RunCredential,
+        ticket: &str,
+        args: &Value,
+    ) -> Response {
         let caller = Caller::Run {
-            proof: cred,
-            step_ticket: Some(ticket),
+            proof: cred.clone(),
+            step_ticket: Some(ticket.to_string()),
         };
         let (path, body) = match step {
             "validate" => (
@@ -296,9 +330,39 @@ impl PlowWorld {
         self.call("POST", &path, Some(body), caller).await
     }
 
+    /// A step as far as the core lets it go: the driver asks for the step run; when the core
+    /// refuses at once, that refusal is the step's own (PLOW-STEP-RUNS: a request is refused
+    /// with the status and the code the step would give); otherwise the run claims its ticket
+    /// and calls the step.
+    pub async fn step_as_far_as_it_goes(&mut self, attempt: &str, step: &str) -> Response {
+        let r = self.request_step(attempt, step).await;
+        if r.status != 202 {
+            return r;
+        }
+        let run = self.core_run(attempt, step).await;
+        let cred = self.run_credential(&run);
+        let claim = self.claim(attempt, step, &cred).await;
+        if claim.status != 200 {
+            return claim;
+        }
+        let ticket = claim.str_field("/stepTicket/ticket");
+        let args = claim
+            .field("/stepTicket/arguments")
+            .cloned()
+            .unwrap_or(Value::Null);
+        self.call_step(attempt, step, &cred, &ticket, &args).await
+    }
+
     /// The verify step run: the core starts it, its first part claims the inputs, and the run
     /// leaves `outcome` for the patch digest it was given. Then the driver reads the attempt.
     pub async fn verify_with(&mut self, attempt: &str, outcome: &str) -> Response {
+        self.verify_run_ended(attempt, outcome).await;
+        self.get_attempt(attempt).await
+    }
+
+    /// The verify step run: the core starts it, its first part claims the inputs, and the run
+    /// ends and leaves `outcome` for the patch digest it was given. Nobody reads it yet.
+    pub async fn verify_run_ended(&mut self, attempt: &str, outcome: &str) -> String {
         let r = self.request_step(attempt, "verify").await;
         assert_eq!(
             r.status,
@@ -336,7 +400,7 @@ impl PlowWorld {
                 );
             }
         });
-        self.get_attempt(attempt).await
+        run.id
     }
 
     /// A code attempt whose patch passes, validated and applied: the task has a draft pull

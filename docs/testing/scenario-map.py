@@ -95,12 +95,13 @@ OVERRIDES = {  # (requirement, scenario) -> (level or None, status note)
     ("PLOW-ARCH-READ-FROM-BASE", "The attempt branch cannot change the spec it is judged by"): (None, "spec read through plumb's adapters at the base SHA: " + PLUMB_LIB),
     ("PLOW-ARCH-PROTECTED-PATHS", "The adapter's folder is protected"): (None, "the spec-source adapter names its folders: " + PLUMB_LIB),
     ("PLOW-ARCH-PLUMB-INTEGRATOR", "The library is the pinned version"): (None, PLUMB_LIB),
-    ("PLOW-VALIDATE", "A clean patch gets a signed verdict"): (None, MODEL_FREE),
-    ("PLOW-VALIDATE", "An ignore file in the patch does not hide a secret"): (None, "the secrets check and SAST/SCA scanners: " + MODEL_FREE),
+    ("PLOW-VALIDATE", "A clean patch gets a signed verdict"): (None, "written; red. It goes green only with plumb's model-free checks (FEAT-1 Q19)"),
+    ("PLOW-VALIDATE", "An ignore file in the patch does not hide a secret"): (None, "written; red. The secrets check and the SAST/SCA scanners are plumb's model-free checks, so it goes green only with them (FEAT-1 Q19)"),
+    ("PLOW-ARCH-VERDICT-BEFORE-PUSH", "The signing key never leaves the signer"): (None, "blocked: which part runs in which process, and where the key is loaded, is in no requirement or contract (open question); its Given fails with BLOCKED"),
     ("PLOW-SWEEP", "Units that vanished without a merge call a person"): (None, "re-reads units through the adapter: " + PLUMB_LIB),
     ("PLOW-BUDGETS", "The team is alerted at a threshold of its monthly budget"): (None, "blocked: no port, contract or fake says how the core reaches the team's chat channel (open question); its Given fails with BLOCKED"),
-    ("PLOW-ARCH-SINGLE-WRITER", "Only the bot-applier asks for bot tokens"): ("integration (fake secret manager)", "batch 3"),
-    ("PLOW-ARCH-SINGLE-WRITER", "A bot token outlives no write"): ("integration (fake secret manager)", "batch 3"),
+    ("PLOW-ARCH-SINGLE-WRITER", "Only the bot-applier asks for bot tokens"): ("integration (fake secret manager)", "blocked: no port, contract or fake describes the secret manager or its access log (open question); its Given fails with BLOCKED"),
+    ("PLOW-ARCH-SINGLE-WRITER", "A bot token outlives no write"): ("integration (fake secret manager)", "blocked: no port operation or contract revokes or rotates a bot token, and OQ-45's ceiling is the owner's (open question); its Given fails with BLOCKED"),
     ("PLOW-ARCH-VERSION-SET", "A failing contract test blocks the tag"): (None, "deferred: the rig needs released loam, plumb and sluice to pin"),
     ("PLOW-ARCH-VERSION-SET", "A green run tags the version set"): (None, "deferred: the rig needs released loam, plumb and sluice to pin"),
 }
@@ -135,6 +136,7 @@ BATCH_OVERRIDE = {
     "The ticket is exchanged before the first dependency is installed": (7, "component (agent image in a VM)", "batch 7: the order of the exchange, the inputs and the first install is the agent image's"),
     "The same task with and without the daemon": (5, "integration", "batch 5: needs the daemon as a driver"),
     "A step run applies with and without the daemon": (5, "integration", "batch 5: needs the daemon as a driver"),
+    "The patch's code can report nothing and reach nothing": (7, "component (CI package)", "batch 7: the verify job's second part, its network and its environment are the CI package's"),
 }
 
 DOWNSTREAM_OF_VERDICT = {"PLOW-APPLY", "PLOW-VERIFY", "PLOW-MERGE", "PLOW-RECONCILE", "PLOW-ARCH-VERDICT-BEFORE-PUSH"}
@@ -155,7 +157,7 @@ def classify(req, sc):
         return batch, lv or level, note
     if batch is None:
         return batch, level, "deferred"
-    note = "written; red" if batch in (1, 2) else f"batch {batch}"
+    note = "written; red" if batch in (1, 2, 3) else f"batch {batch}"
     if req in DOWNSTREAM_OF_VERDICT:
         note += "; its arrangement needs a signed verdict, so it goes green only with plumb's model-free checks (FEAT-1 Q19)"
     return batch, level, note

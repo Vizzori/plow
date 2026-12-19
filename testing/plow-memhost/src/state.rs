@@ -195,6 +195,8 @@ pub struct Faults {
     /// Somebody pushes to a pull request's head branch between the core's read of the head and
     /// its `mergeAtHead`, so the host refuses the merge because the head moved.
     pub push_before_merge: bool,
+    /// The next push reaches the host, but its answer is lost: the caller sees a timeout.
+    pub lose_next_push_answer: bool,
 }
 
 #[derive(Debug, Clone, Default)]

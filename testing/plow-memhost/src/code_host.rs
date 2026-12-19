@@ -320,17 +320,21 @@ impl CodeHostPort for MemHost {
                 .get(&id)
                 .and_then(|r| r.files.get(&request.base).cloned())
                 .unwrap_or_default();
-            let r = s.repos.get_mut(&id).ok_or_else(|| down("no repo"))?;
-            let b = r.branches.entry(request.branch.clone()).or_default();
-            b.head = sha.clone();
-            b.commits.insert(request.base.clone());
-            b.commits.insert(sha.clone());
+            // A patch that does not apply is refused before the branch moves.
             let Some(files) = crate::patch::apply(&base_files, &request.patch) else {
                 return Err(PortError::Refused(
                     "the patch does not apply at its base".into(),
                 ));
             };
+            let r = s.repos.get_mut(&id).ok_or_else(|| down("no repo"))?;
+            let b = r.branches.entry(request.branch.clone()).or_default();
+            b.head = sha.clone();
+            b.commits.insert(request.base.clone());
+            b.commits.insert(sha.clone());
             r.files.insert(sha.clone(), files);
+            if std::mem::take(&mut s.faults.lose_next_push_answer) {
+                return Err(PortError::Unavailable("the push timed out".into()));
+            }
             Ok(sha)
         })
     }
