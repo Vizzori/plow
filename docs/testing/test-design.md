@@ -181,10 +181,30 @@ behaviour (intake answers 501, so no arrangement gets a task). 4 fail with an ex
 - the two bot-token scenarios, which need the secret manager and a way to revoke or rotate a
   bot token.
 
-What batch 3 added to the fakes: the in-memory host can lose the answer to one push after
-making it (`lose_next_push_answer`), so that the bot-applier must read the branch's head back
-instead of pushing again; and a pushed patch that does not apply no longer moves the branch
-before the host refuses it.
+What batch 3 added to the fakes:
+
+- the in-memory host can lose the answer to one push after making it (`lose_next_push_answer`),
+  so that the bot-applier must read the branch's head back instead of pushing again;
+- a pushed patch that does not apply no longer moves the branch before the host refuses it, and
+  the default branch is protected: the host refuses any push to it;
+- the host reads stored text by its own markup list (`active_markup`): it runs `/approve` and
+  `/merge` wherever a word starts, outside code spans and fences, and a test asks it, not one
+  way of cleaning, whether any piece of the agent's text stays active.
+
+The independent review of batch 3 found that two refusal tables leaked a failing hardening
+setting into their later rows, that the unclear-push scenario fixed one design of the retry,
+that one row's "different digest" had the same digest, and that several checks were weaker than
+their step text: those are fixed. Left open, each with its reason:
+
+- the conflict in the requirements behind "An ignore file in the patch does not hide a secret"
+  (question 27);
+- the swapped artifact in "A patch changed after signing is not pushed" assumes the core reads
+  the patch again at apply (question 23);
+- that the validator let the core's checkbox change through is seen only at the pull request's
+  head (question 22);
+- "their approval of the pull request does not count" in PLOW-PROVIDE is checked as
+  `requestedBy` naming the person; that an approval counts for nothing is the merge step's,
+  batch 4.
 
 ## Open questions met while writing the tests
 
@@ -247,7 +267,9 @@ a row in the scenario map.
     tracker, the suite comments on the task's issue; otherwise a person's own postCommand text.
 22. **When the unit's checkbox turns to `[x]`.** PLOW-ARCH-PROTECTED-PATHS lets the core's change
     turn a unit's checkbox, but no requirement says when the core makes it. The suite expects it
-    on the task's pull request once verify and review are recorded.
+    on the task's pull request once verify and review are recorded. That the validator let the
+    change through is seen only as the change reaching the pull request's head, which nothing
+    reaches without a verdict (PLOW-ARCH-VERDICT-BEFORE-PUSH).
 23. **Where the bot-applier reads the patch from.** "A patch changed after signing is not
     pushed" can only be arranged black-box by replacing the attempt run's artifact after the
     verdict. The suite assumes the bot-applier reads the patch from the artifact again at
@@ -264,6 +286,22 @@ a row in the scenario map.
 26. **How the verify run fetches its bundle.** The verify inputs give the bundle as a
     `FileRef` with an `href`; the suite assumes the run downloads it with its run proof, and
     that the same `href` without the proof is refused (401 or 403).
+27. **A conflict: "An ignore file in the patch does not hide a secret".** The scenario's patch
+    adds a `.gitleaksignore`, a scanner suppression file, which PLOW-ARCH-PROTECTED-PATHS makes a
+    protected path; PLOW-VALIDATE then says the refusal waits as `protected_path`. The scenario
+    expects 422 `patch_refused` naming the secrets check, and a task waiting with the kind
+    `patch_refused`. The test follows the scenario, so a validator that follows the two
+    requirements fails it. This needs a loam feature in the family docs: either the scenario's
+    patch keeps the ignore file out of the protected paths, or the scenario expects
+    `protected_path`.
+28. **Where an attempt carries a plan's hash.** The `Artifact` schema has `patchDigest` and
+    `reportDigest` only; the suite accepts the plan's SHA-256 in any string of the attempt.
+29. **How a profile gives a stage or a unit to a person.** No schema names it; the suite uses
+    `personStages` and `personUnits` (config-schema-v0.md) and checks that getTask shows the unit
+    with `assignee: person`.
+30. **What a patch digest is a digest of.** "The SHA-256 digest of the patch": the suite takes
+    the patch's bytes as the attempt's artifact holds them, and accepts the hex with or without a
+    `sha256:` prefix.
 
 ## How to run
 

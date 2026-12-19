@@ -56,7 +56,7 @@ Levels: *integration* is black-box, through openapi.yaml against the built `plow
 | 33 | PLOW-PROVIDE | Artifacts that plow refuses | 3 | integration | written; red |
 | 34 | PLOW-VALIDATE | A clean patch gets a signed verdict | 3 | integration | written; red. It goes green only with plumb's model-free checks (FEAT-1 Q19) |
 | 35 | PLOW-VALIDATE | A patch that touches CI config is refused | 3 | integration | written; red |
-| 36 | PLOW-VALIDATE | An ignore file in the patch does not hide a secret | 3 | integration | written; red. The secrets check and the SAST/SCA scanners are plumb's model-free checks, so it goes green only with them (FEAT-1 Q19) |
+| 36 | PLOW-VALIDATE | An ignore file in the patch does not hide a secret | 3 | integration | written; red. **Conflict**: its `.gitleaksignore` is a protected path, so PLOW-VALIDATE wants `protected_path` where the scenario expects `patch_refused` (test-design.md, question 27). The secrets check and the SAST/SCA scanners are plumb's model-free checks (FEAT-1 Q19) |
 | 37 | PLOW-VALIDATE | No model verdict is not a pass | 3 | integration | written; red |
 | 38 | PLOW-VALIDATE | Calls that the validate step refuses | 3 | integration | written; red |
 | 39 | PLOW-VERIFY | A passing verify run is recorded | 3 | integration | written; red; its arrangement needs a signed verdict, so it goes green only with plumb's model-free checks (FEAT-1 Q19) |

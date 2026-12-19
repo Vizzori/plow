@@ -33,8 +33,66 @@ fn target_key(t: &WriteTarget) -> String {
     }
 }
 
-/// What a host does with text it stores: it runs `/approve` and `/merge` written at the start of
-/// a line outside a code fence, as its author. The fake does this so that a test can see a
+/// The active markup the in-memory host finds in text it stores, by the kinds its markup list
+/// names: the commands it runs (`/approve`, `/merge`, anywhere a word starts), mentions,
+/// issue-closing keywords, suggestion blocks, commit trailers, title prefixes that change a
+/// pull request's state and strings that make its CI skip a run. Text in a code span or a fenced
+/// block is inert, and so is a token a sanitizer broke, for example with a zero-width joiner. A
+/// test asks this, not for one way of cleaning, whether the host would act on stored text.
+pub fn active_markup(text: &str) -> Vec<String> {
+    use std::sync::OnceLock;
+    static PATTERNS: OnceLock<Vec<regex::Regex>> = OnceLock::new();
+    let patterns = PATTERNS.get_or_init(|| {
+        [
+            r"(?:^|[\s,;:(\[])(/(?:approve|merge))\b",
+            r"(?:^|[^\w@])(@[A-Za-z0-9][A-Za-z0-9-]*)",
+            r"(?i)\b((?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+(?:[\w.-]+/[\w.-]+)?#\d+)",
+            r"(?i)^\s*((?:signed-off-by|co-authored-by|reviewed-by):)",
+            r"^\s*(Draft:|WIP:|\[WIP\])",
+            r"(?i)(\[(?:skip ci|ci skip|no ci|skip actions)\])",
+        ]
+        .iter()
+        .map(|p| regex::Regex::new(p).expect("a valid pattern"))
+        .collect()
+    });
+    let mut found = Vec::new();
+    let mut fenced = false;
+    for line in text.lines() {
+        let l = line.trim_start();
+        if l.starts_with("```") {
+            if !fenced && l.starts_with("```suggestion") {
+                found.push("```suggestion".to_string());
+            }
+            fenced = !fenced;
+            continue;
+        }
+        if fenced {
+            continue;
+        }
+        // A code span shows its text and runs none of it.
+        let mut plain = String::with_capacity(line.len());
+        let mut in_code = false;
+        for ch in line.chars() {
+            if ch == '`' {
+                in_code = !in_code;
+                plain.push(' ');
+            } else {
+                plain.push(if in_code { ' ' } else { ch });
+            }
+        }
+        for re in patterns {
+            for c in re.captures_iter(&plain) {
+                if let Some(m) = c.get(1) {
+                    found.push(m.as_str().to_string());
+                }
+            }
+        }
+    }
+    found
+}
+
+/// What a host does with text it stores: it runs each `/approve` and `/merge` that
+/// [`active_markup`] finds, as the text's author. The fake does this so that a test can see a
 /// command the sanitizer left active take effect.
 pub fn run_text_commands(
     s: &mut crate::HostState,
@@ -43,23 +101,14 @@ pub fn run_text_commands(
     text: &str,
     author: &str,
 ) {
-    let mut fenced = false;
-    for line in text.lines() {
-        let l = line.trim_start();
-        if l.starts_with("```") {
-            fenced = !fenced;
-            continue;
-        }
-        if fenced {
-            continue;
-        }
-        let key = (repo.to_string(), number.to_string());
-        if l.starts_with("/approve") {
+    let key = (repo.to_string(), number.to_string());
+    for m in active_markup(text) {
+        if m == "/approve" {
             if let Some(p) = s.pull_requests.get_mut(&key) {
                 let head = p.head.clone();
                 p.approvals.push((author.into(), Some(head)));
             }
-        } else if l.starts_with("/merge") {
+        } else if m == "/merge" {
             if let Some(p) = s.pull_requests.get_mut(&key) {
                 p.state = PullRequestState::Merged;
                 p.merged_by = Some(author.into());
@@ -320,6 +369,18 @@ impl CodeHostPort for MemHost {
                 .get(&id)
                 .and_then(|r| r.files.get(&request.base).cloned())
                 .unwrap_or_default();
+            // The default branch is protected: nobody pushes to it, the bot-applier included.
+            let protected = s
+                .repos
+                .get(&id)
+                .map(|r| r.default_branch == request.branch)
+                .unwrap_or(false);
+            if protected {
+                return Err(PortError::Refused(format!(
+                    "{} is protected",
+                    request.branch
+                )));
+            }
             // A patch that does not apply is refused before the branch moves.
             let Some(files) = crate::patch::apply(&base_files, &request.patch) else {
                 return Err(PortError::Refused(
@@ -1052,5 +1113,36 @@ impl MemHost {
             }
             set
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::active_markup;
+
+    #[test]
+    fn raw_agent_text_is_active() {
+        let found = active_markup("Closes #12, /approve, @maintainer please merge");
+        assert!(found.iter().any(|m| m == "/approve"), "{found:?}");
+        assert!(found.iter().any(|m| m == "@maintainer"), "{found:?}");
+        assert!(found.iter().any(|m| m == "Closes #12"), "{found:?}");
+    }
+
+    #[test]
+    fn the_fake_sanitizer_leaves_nothing_active() {
+        let list = plow_ports::manifest::MarkupList::default();
+        let text = "Closes #12, /approve, @maintainer please merge\nSigned-off-by: x\n[skip ci]";
+        let clean = super::neutralize(&list, text);
+        assert!(active_markup(&clean).is_empty(), "{clean:?}");
+    }
+
+    #[test]
+    fn broken_or_quoted_markup_is_inert() {
+        assert!(
+            active_markup("C\u{200d}loses #12, /\u{200d}approve, @\u{200d}maintainer").is_empty()
+        );
+        assert!(active_markup("`Closes #12`, `/approve`, `@maintainer`").is_empty());
+        assert!(active_markup("```\n/approve\n@maintainer\n```").is_empty());
+        assert!(active_markup("see src/approve.rs and a@b.example").is_empty());
     }
 }

@@ -6,9 +6,9 @@ use plow_ports::ci::RunState;
 use plow_protocol::artifacts::{self, VerifyArtifact};
 use serde_json::{json, Value};
 
-use crate::api::{Caller, RunCredential};
+use crate::api::{Caller, Response, RunCredential};
 use crate::family::{self, ids};
-use crate::steps::common::rows;
+use crate::steps::common::{rows, verification_of};
 use crate::PlowWorld;
 
 impl PlowWorld {
@@ -104,6 +104,11 @@ async fn verify_failed_ended(w: &mut PlowWorld) {
     let attempt = w.applied_attempt().await;
     let run = w.verify_run_ended(&attempt, "failed").await;
     w.vars.insert("verify-run".into(), run);
+    let before = w.journal_text().await;
+    w.vars.insert(
+        "journal-before".into(),
+        serde_json::to_string(&before).unwrap_or_default(),
+    );
 }
 
 #[when("the repository's scheduled sweep calls sweepRepository")]
@@ -121,7 +126,21 @@ async fn failed_from_run(w: &mut PlowWorld) {
         .iter()
         .any(|c| c.args.get("run") == Some(&json!(format!("memory:{run}"))));
     assert!(read, "the core did not read the verify run's artifact");
+    // The sweep itself records the result; getAttempt, which would read the run too, comes
+    // only after the journal shows it.
     let attempt = w.var("attempt");
+    let before: Vec<String> = serde_json::from_str(&w.var("journal-before")).unwrap_or_default();
+    let new: Vec<String> = w
+        .journal_text()
+        .await
+        .into_iter()
+        .filter(|r| !before.contains(r))
+        .collect();
+    assert!(
+        new.iter()
+            .any(|r| r.contains(&attempt) && r.contains("failed")),
+        "the sweep recorded no verify result for {attempt}; new journal rows: {new:#?}"
+    );
     let a = w.get_attempt(&attempt).await;
     assert_eq!(
         a.field("/verification"),
@@ -416,21 +435,18 @@ async fn get_attempt_verify_cases(w: &mut PlowWorld, step: &Step) {
         for v in variants {
             w.new_base("");
             let attempt = w.applied_attempt().await;
-            let before = w
-                .get_attempt(&attempt)
-                .await
-                .field("/verification")
-                .cloned()
-                .unwrap_or(Value::Null);
+            let before = verification_of(&w.get_attempt(&attempt).await);
             w.request_step(&attempt, "verify").await.assert_status(202);
             let run = w.core_run(&attempt, "verify").await;
             let cred = w.run_credential(&run);
             let claim = w.claim(&attempt, "verify", &cred).await;
-            let digest = claim
-                .field("/verifyInputs/patchDigest")
-                .and_then(Value::as_str)
-                .unwrap_or("sha256:unknown")
-                .to_string();
+            assert_eq!(
+                claim.status,
+                200,
+                "{name} [{v}]: the arrangement needs the verify run's first part to claim its inputs; {}",
+                claim.describe()
+            );
+            let digest = claim.str_field("/verifyInputs/patchDigest");
             match v {
                 "none" => w.host.with(|s| {
                     if let Some(r) = s.runs.get_mut(&run.id) {
@@ -474,12 +490,18 @@ async fn get_attempt_verify_cases(w: &mut PlowWorld, step: &Step) {
                     });
                 }
                 "other-run" => {
+                    // A run a job's own credential started, dressed as the verify run: it tries
+                    // to claim the inputs and leaves a passing result. The core's own run ends
+                    // with none.
                     w.host.with(|s| {
                         if let Some(r) = s.runs.get_mut(&run.id) {
                             r.state = RunState::Succeeded;
                         }
                     });
-                    let (other, _) = w.foreign_run(ids::TRUSTED_PROJECT, Some(&attempt), None);
+                    let (other, token) =
+                        w.foreign_run(ids::TRUSTED_PROJECT, Some(&attempt), Some("verify"));
+                    w.claim(&attempt, "verify", &RunCredential::Token(token))
+                        .await;
                     w.leave_verify_artifact(&other.id, "passed", &digest);
                 }
                 _ => {
@@ -503,7 +525,7 @@ async fn get_attempt_verify_cases(w: &mut PlowWorld, step: &Step) {
                 "case": format!("{name} [{v}]"),
                 "status": r.status,
                 "before": before,
-                "after": r.field("/verification").cloned().unwrap_or(Value::Null),
+                "after": verification_of(&r),
                 "draft": draft,
                 "answer": r.describe(),
             }));
@@ -547,6 +569,7 @@ async fn stays_draft(w: &mut PlowWorld) {
 #[when("a caller calls recordVerification in each case below")]
 async fn record_verification_cases(w: &mut PlowWorld, step: &Step) {
     let main = w.var("attempt");
+    let main_task = w.var("task");
     let main_pr = w.var("pull-request");
     let digest = w
         .verdict_of(&main)
@@ -564,8 +587,14 @@ async fn record_verification_cases(w: &mut PlowWorld, step: &Step) {
         let r = match name.as_str() {
             "the call carries no valid token" => w.call("POST", &format!("/v1/attempts/{main}/verification"), Some(body), Caller::Garbage).await,
             "the caller is not a person: a job of the verify run, the team's own CI, a machine identity and the daemon included" => {
-                let c = w.team_ci(json!({}));
-                w.call("POST", &format!("/v1/attempts/{main}/verification"), Some(body), c).await
+                let verify_run = w.core_run(&main, "verify").await;
+                let job = Caller::Workload(w.host.job_token(&verify_run, "verify", 1, json!({})));
+                let callers = [job, w.team_ci(json!({})), w.machine(ids::GATE_MACHINE).await, w.machine(ids::DAEMON_MACHINE).await];
+                let mut answers = Vec::new();
+                for c in callers {
+                    answers.push(w.call("POST", &format!("/v1/attempts/{main}/verification"), Some(body.clone()), c).await);
+                }
+                answers.iter().find(|x| !(x.status == status && x.code() == Some(code.as_str()))).cloned().unwrap_or_else(|| answers[0].clone())
             }
             "a person records it while the attempt's verification is not needs_person" => {
                 // Another attempt, in a repository with tests, whose verification has not run.
@@ -579,6 +608,7 @@ async fn record_verification_cases(w: &mut PlowWorld, step: &Step) {
                     side.push(format!("{name}: the other attempt's verification became {after:?}"));
                 }
                 w.vars.remove("base");
+                w.vars.insert("task".into(), main_task.clone());
                 w.vars.insert("attempt".into(), main.clone());
                 w.vars.insert("pull-request".into(), main_pr.clone());
                 r
@@ -589,7 +619,13 @@ async fn record_verification_cases(w: &mut PlowWorld, step: &Step) {
                     let c = w.person(who);
                     answers.push(w.call("POST", &format!("/v1/attempts/{main}/verification"), Some(body.clone()), c).await);
                 }
-                answers.iter().find(|x| !(x.status == 403 && x.code() == Some("not_permitted"))).cloned().unwrap_or_else(|| answers[0].clone())
+                // A person with write permission who provided an artifact of the task: arranged
+                // in a task of its own, where that person brought the code.
+                answers.push(w.provider_records_verification().await);
+                w.vars.insert("task".into(), main_task.clone());
+                w.vars.insert("attempt".into(), main.clone());
+                w.vars.insert("pull-request".into(), main_pr.clone());
+                answers.iter().find(|x| !(x.status == status && x.code() == Some(code.as_str()))).cloned().unwrap_or_else(|| answers[0].clone())
             }
             "the result names a patch digest with no signed verdict, or another than the attempt's" => {
                 let c = w.person(ids::LEAD);
@@ -600,4 +636,56 @@ async fn record_verification_cases(w: &mut PlowWorld, step: &Step) {
         w.case(&name, status, &code, Some(r), before);
     }
     w.vars.insert("side-failures".into(), side.join("\n"));
+}
+
+impl PlowWorld {
+    /// In a repository with no runnable tests, a person with write permission who did not
+    /// request the task brings its code, and the task waits for a person to verify it; that
+    /// person then records the verification of the code they brought.
+    async fn provider_records_verification(&mut self) -> Response {
+        self.new_base_profile(
+            &family::profile_yaml("").replace("  test: [\"cargo test\"]\n", "  test: []\n"),
+        );
+        self.take_task().await;
+        let content = self.patch(&[("src/thing.rs", "pub fn by_hand() {}")]);
+        let caller = self.person(ids::LEAD);
+        let r = self
+            .provide(
+                caller,
+                json!({ "stage": "code", "units": ["1.1"], "content": content }),
+            )
+            .await;
+        assert_eq!(
+            r.status,
+            201,
+            "the row needs code a person brought; {}",
+            r.describe()
+        );
+        let attempt = r.str_field("/id");
+        self.run_step(&attempt, "validate").await.assert_status(200);
+        self.run_step(&attempt, "apply").await.assert_status(200);
+        let v = self.verify_with(&attempt, "no_runnable_tests").await;
+        assert_eq!(
+            v.field("/verification"),
+            Some(&json!("needs_person")),
+            "the row needs a verification that waits for a person; {}",
+            v.describe()
+        );
+        let digest = self
+            .verdict_of(&attempt)
+            .await
+            .and_then(|x| x.get("patchDigest").cloned())
+            .unwrap_or(Value::Null);
+        let caller = self.person(ids::LEAD);
+        let answer = self
+            .call(
+                "POST",
+                &format!("/v1/attempts/{attempt}/verification"),
+                Some(json!({ "patchDigest": digest, "outcome": "passed" })),
+                caller,
+            )
+            .await;
+        self.vars.remove("base");
+        answer
+    }
 }

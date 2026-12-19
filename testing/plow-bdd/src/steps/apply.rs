@@ -33,6 +33,33 @@ async fn draft_and_commit(w: &mut PlowWorld) {
         "the pull request's head is not the commit the answer names"
     );
     assert!(draft, "the pull request on the code host is not a draft");
+    let base = w
+        .vars
+        .get("base")
+        .cloned()
+        .unwrap_or_else(|| ids::BASE.into());
+    let (head_branch, base_branch, main_head) = w
+        .host
+        .with(|s| {
+            let p = s.pr(ids::REPO, &number)?;
+            let main = s
+                .repos
+                .get(ids::REPO)?
+                .branches
+                .get(&p.base_branch)?
+                .head
+                .clone();
+            Some((p.head_branch.clone(), p.base_branch.clone(), main))
+        })
+        .expect("the pull request's branches");
+    assert_ne!(
+        head_branch, base_branch,
+        "the patch was pushed to the base branch itself"
+    );
+    assert_eq!(
+        main_head, base,
+        "the base branch {base_branch} moved: the patch reached it without a merge"
+    );
     let files = w
         .host
         .with(|s| {
@@ -99,14 +126,13 @@ async fn no_active_markup(w: &mut PlowWorld) {
                 .map(|p| (p.body.clone(), p.approvals.len(), p.state))
         })
         .expect("the pull request");
-    // The adapter's list names issue-closing keywords, commands and mentions; each must reach
-    // the host neutralized, and none may be dropped silently into an empty description.
-    for active in ["Closes #12", "/approve", "@maintainer"] {
-        assert!(
-            !body.contains(active),
-            "the description holds {active:?} active:\n{body}"
-        );
-    }
+    // What is active is the host's to say: the in-memory host reads stored text by its own
+    // markup list, whatever way the sanitizer used to make each piece inert.
+    let active = plow_memhost::code_host::active_markup(&body);
+    assert!(
+        active.is_empty(),
+        "the description holds active markup {active:?}:\n{body}"
+    );
     assert!(
         body.contains("please merge"),
         "the agent's text did not reach the description at all:\n{body}"
@@ -223,7 +249,14 @@ async fn apply_cases(w: &mut PlowWorld, step: &Step) {
                     }
                 });
                 before = w.mark();
-                w.call_step(&a, "apply", &cred, &ticket, &args).await
+                let r = w.call_step(&a, "apply", &cred, &ticket, &args).await;
+                // Later rows run at the same commit of the trusted repository.
+                w.host.with(|s| {
+                    if let Some(p) = s.ci_projects.get_mut(ids::TRUSTED_PROJECT) {
+                        p.hardening_failing_at.remove(&run.commit);
+                    }
+                });
+                r
             }
             "the attempt has no signed verdict" => {
                 let a = w.finished_attempt().await;
@@ -231,11 +264,18 @@ async fn apply_cases(w: &mut PlowWorld, step: &Step) {
                 w.step_as_far_as_it_goes(&a, "apply").await
             }
             "the verdict is for a different patch digest" => {
-                let other = w.validated_attempt().await;
-                let other_verdict = w.var("verdict");
-                let _ = other;
+                // A valid verdict, for a patch with other bytes than this attempt's.
+                w.take_task().await;
+                let art = artifact(Some(w.patch(&[("src/thing.rs", "pub fn something_else() {}")])), report("patch"));
+                let other = w.attempt_with("code", &["1.1"], &art).await;
+                let v = w.run_step(&other, "validate").await;
+                assert_eq!(v.status, 200, "the row needs a verdict for another patch; {}", v.describe());
+                let other_verdict = v.str_field("/id");
+                let other_digest = v.str_field("/patchDigest");
                 w.new_base("");
                 let a = w.validated_attempt().await;
+                let own_digest = w.verdict_of(&a).await.and_then(|x| x.get("patchDigest").cloned());
+                assert_ne!(own_digest, Some(json!(other_digest)), "the row needs two patches with different digests");
                 let (cred, ticket, _) = w.claim_step(&a, "apply").await;
                 before = w.mark();
                 w.call_step(&a, "apply", &cred, &ticket, &json!({ "verdict": other_verdict })).await
@@ -301,52 +341,62 @@ async fn bot_token_life(_w: &mut PlowWorld) {
 #[given("a push whose answer from the code host timed out")]
 async fn push_timed_out(w: &mut PlowWorld) {
     let attempt = w.validated_attempt().await;
+    w.vars.insert(
+        "seq-before-apply".into(),
+        w.recorder.calls().len().to_string(),
+    );
     w.host.with(|s| s.faults.lose_next_push_answer = true);
     let (cred, ticket, args) = w.claim_step(&attempt, "apply").await;
+    // The bot-applier may retry within this call or answer that it could not tell; the
+    // scenario holds either way, so the first answer is kept, not judged.
     let first = w.call_step(&attempt, "apply", &cred, &ticket, &args).await;
-    assert_ne!(
-        first.status,
-        200,
-        "the core reported a push whose answer it never got as done; {}",
-        first.describe()
-    );
     assert_eq!(
         w.recorder.count("push"),
         1,
-        "the push did not reach the code host"
+        "the arrangement needs one push that reached the code host; {}",
+        first.describe()
     );
+    w.vars
+        .insert("first-status".into(), first.status.to_string());
     w.vars.insert("apply-args".into(), args.to_string());
     keep_credential(w, &cred);
-    w.vars.insert(
-        "seq-before-retry".into(),
-        w.recorder.calls().len().to_string(),
-    );
 }
 
 #[when("the bot-applier retries the action")]
 async fn bot_retries(w: &mut PlowWorld) {
-    apply_again(w).await;
+    // A bot-applier that already retried within the first call has answered; otherwise the
+    // step run calls again, with the same step ticket.
+    if w.var("first-status") != "200" {
+        apply_again(w).await;
+    }
 }
 
 #[then("it first reads the branch's head from the code host")]
 async fn reads_head_first(w: &mut PlowWorld) {
-    let from: usize = w.var("seq-before-retry").parse().unwrap_or(0);
-    let after: Vec<_> = w
+    let from: usize = w.var("seq-before-apply").parse().unwrap_or(0);
+    let calls: Vec<_> = w
         .recorder
         .calls()
         .into_iter()
         .skip(from)
         .filter(|c| c.port == "code_host")
         .collect();
-    let read = after.iter().position(|c| c.operation == "readBranchHead");
-    let push = after.iter().position(|c| c.operation == "push");
+    let push = calls
+        .iter()
+        .position(|c| c.operation == "push")
+        .expect("the push that timed out");
+    let later = &calls[push + 1..];
+    let read = later.iter().position(|c| c.operation == "readBranchHead");
     assert!(
         read.is_some(),
-        "the bot-applier did not read the branch's head before it acted again"
+        "the bot-applier did not read the branch's head after the push that timed out"
     );
+    let again = later.iter().position(|c| c.operation == "push");
     assert!(
-        push.map(|p| read.unwrap_or(usize::MAX) < p).unwrap_or(true),
-        "the bot-applier pushed before it read the branch's head"
+        again
+            .map(|p| read.unwrap_or(usize::MAX) < p)
+            .unwrap_or(true),
+        "the bot-applier pushed again before it read the branch's head"
     );
 }
 
@@ -356,10 +406,24 @@ async fn done_without_push(w: &mut PlowWorld) {
     r.assert_status(200);
     assert_eq!(w.recorder.count("push"), 1, "the bot-applier pushed again");
     let number = r.str_field("/pullRequest");
-    let head = w
+    let (head, branch_head) = w
         .host
-        .with(|s| s.pr(ids::REPO, &number).map(|p| p.head.clone()))
+        .with(|s| {
+            let p = s.pr(ids::REPO, &number)?;
+            let b = s
+                .repos
+                .get(ids::REPO)?
+                .branches
+                .get(&p.head_branch)?
+                .head
+                .clone();
+            Some((p.head.clone(), b))
+        })
         .unwrap_or_default();
+    assert_eq!(
+        head, branch_head,
+        "the pull request does not stand on the branch the lost push moved"
+    );
     assert_eq!(
         r.field("/commitSha"),
         Some(&json!(head)),

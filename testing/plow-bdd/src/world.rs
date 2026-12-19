@@ -78,6 +78,9 @@ pub struct Case {
     pub runs_started: usize,
     /// Attempts the core registered with the gateway while the call was answered.
     pub registrations: usize,
+    /// What the row's own checks saw the call leave behind, by kind (`attempt`, `verdict`),
+    /// for a later step that says nothing of that kind may happen.
+    pub effects: Vec<(String, String)>,
 }
 
 /// What the fakes had seen before a call, to tell what the call caused.

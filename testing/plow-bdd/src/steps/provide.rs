@@ -132,13 +132,15 @@ async fn plan_attempt(w: &mut PlowWorld) {
         "{}",
         r.describe()
     );
+    // The contract does not say which field of the attempt holds a plan's hash, so any string
+    // of the answer may; it must be the SHA-256 of the plan the person brought.
     let hash = w.var("plan-hash");
-    let digest = r
-        .field("/artifact/patchDigest")
-        .and_then(Value::as_str)
-        .unwrap_or("");
+    let mut strings = Vec::new();
+    collect_strings(&r.body, &mut strings);
     assert!(
-        digest.trim_start_matches("sha256:") == hash,
+        strings
+            .iter()
+            .any(|s| s.trim_start_matches("sha256:") == hash),
         "the attempt does not carry the plan's hash {hash}; {}",
         r.describe()
     );
@@ -208,6 +210,18 @@ async fn unit_to_person(w: &mut PlowWorld) {
         "personUnits: {{\"1.1\": memory:{DEV}}}\n"
     )));
     w.take_task().await;
+    let t = w.get_task().await;
+    let assignee = t.field("/units").and_then(Value::as_array).and_then(|u| {
+        u.iter()
+            .find(|x| x.get("id") == Some(&json!("1.1")) || x.get("number") == Some(&json!("1.1")))
+            .and_then(|x| x.get("assignee").cloned())
+    });
+    assert_eq!(
+        assignee,
+        Some(json!("person")),
+        "the arrangement needs unit 1.1 assigned to a person (profile key personUnits); {}",
+        t.describe()
+    );
     let number = w.person_pull_request(
         DEV,
         "src/thing.rs",
@@ -281,6 +295,50 @@ async fn not_done_until(w: &mut PlowWorld) {
         "done",
         "the unit is done before its attempt passed verify"
     );
+    // The same steps as an agent's: the bot-applier pushes the frozen patch to the task's
+    // agent branch and opens the task's own pull request, and verify runs on it.
+    let a = w.run_step(&attempt, "apply").await;
+    assert_eq!(
+        a.status,
+        200,
+        "the person's artifact did not pass the apply step; {}",
+        a.describe()
+    );
+    let task_pr = a.str_field("/pullRequest");
+    w.vars.insert("pull-request".into(), task_pr.clone());
+    if let Some(person_pr) = w.vars.get("person-pr").cloned() {
+        assert_ne!(
+            task_pr, person_pr,
+            "the bot-applier did not open the task's own pull request"
+        );
+        let (task_branch, person_branch) = w.host.with(|s| {
+            (
+                s.pr(ids::REPO, &task_pr).map(|p| p.head_branch.clone()),
+                s.pr(ids::REPO, &person_pr).map(|p| p.head_branch.clone()),
+            )
+        });
+        assert_ne!(
+            task_branch, person_branch,
+            "the frozen patch went to the person's branch, not the task's agent branch"
+        );
+    }
+    let verified = w.verify_with(&attempt, "passed").await;
+    assert_eq!(
+        verified.field("/verification"),
+        Some(&json!("passed")),
+        "the person's artifact did not pass the verify step; {}",
+        verified.describe()
+    );
+}
+
+/// Every string in a JSON value, at any depth.
+fn collect_strings(v: &Value, out: &mut Vec<String>) {
+    match v {
+        Value::String(s) => out.push(s.clone()),
+        Value::Array(a) => a.iter().for_each(|x| collect_strings(x, out)),
+        Value::Object(o) => o.values().for_each(|x| collect_strings(x, out)),
+        _ => {}
+    }
 }
 
 #[then("the task's `requestedBy` now names that person too, so their approval of the pull request does not count")]
@@ -364,8 +422,24 @@ async fn provide_cases(w: &mut PlowWorld, step: &Step) {
                 (w.person(ids::OUTSIDER), json!({ "stage": "code", "units": ["1.1"], "content": w.patch(&[("src/a.rs", "a")]) }))
             }
             "the caller presents no person's token, and gives the artifact as content or names a pull request whose author the code host does not report as a person" => {
+                // Two calls, both refused alike: content from the team's CI, and the team's CI
+                // naming a pull request a bot opened. The row keeps the first that is not.
                 w.take_task().await;
-                (w.team_ci(json!({})), json!({ "stage": "code", "units": ["1.1"], "content": w.patch(&[("src/a.rs", "a")]) }))
+                let n = w.person_pull_request(BOT_AUTHOR, "src/a.rs", "a", Some(vec![BOT_AUTHOR.into()]));
+                w.host.with(|s| s.actor(BOT_AUTHOR, Some(ActorKind::Bot)));
+                let before = w.mark();
+                let attempts = w.attempts_recorded().await;
+                let content = json!({ "stage": "code", "units": ["1.1"], "content": w.patch(&[("src/a.rs", "a")]) });
+                let first = w.provide(w.team_ci(json!({})), content).await;
+                let second = w.provide(w.team_ci(json!({})), json!({ "stage": "code", "units": ["1.1"], "pullRequest": n })).await;
+                let r = [first, second]
+                    .into_iter()
+                    .find(|x| !(x.status == status && x.code() == Some(code.as_str())))
+                    .unwrap_or_else(|| w.last().clone());
+                w.case(&name, status, &code, Some(r), before);
+                w.attempts_left_behind(attempts).await;
+                w.vars.remove("base");
+                continue;
             }
             "the code host does not show who pushed each commit of the pull request it names" => {
                 w.take_task().await;
@@ -398,8 +472,26 @@ async fn provide_cases(w: &mut PlowWorld, step: &Step) {
             other => panic!("unmapped case: {other}"),
         };
         let before = w.mark();
+        let attempts = w.attempts_recorded().await;
         let r = w.provide(caller, body).await;
         w.case(&name, status, &code, Some(r), before);
+        w.attempts_left_behind(attempts).await;
         w.vars.remove("base");
+    }
+}
+
+/// An account the code host reports as a bot, which opens pull requests.
+const BOT_AUTHOR: &str = "ci-helper-bot";
+
+impl PlowWorld {
+    /// Notes on the last row an attempt the task now records beyond `before`.
+    async fn attempts_left_behind(&mut self, before: usize) {
+        let now = self.attempts_recorded().await;
+        if now != before {
+            self.case_effect(
+                "attempt",
+                format!("the task records {now} attempts, {before} before the call"),
+            );
+        }
     }
 }

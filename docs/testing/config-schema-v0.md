@@ -46,7 +46,10 @@ Every file starts with `schema: plow/config v0` and `layer: <layer>`.
 `testsFirst` is true), `testsFirst`, `budget` (`task`, `perAttempt`, `modelPatchCheck`,
 `dailyCeiling`), `limits` (`attemptsPerStage`, `fixCiRounds`, `concurrentTasks`), `commands`
 (`test`, a list, empty for a repository with no runnable tests; `timeLimitSeconds`),
-`allowedPaths`, `sizeCap`, `merge` (`off`, `shadow` or `on`).
+`allowedPaths`, `sizeCap`, `merge` (`off`, `shadow` or `on`), `personStages` (the stages the
+profile gives to a person instead of an agent, for example `[plan]`), `personUnits` (units
+assigned to a person: a map from the unit's number to the person's code host reference, for
+example `{"1.1": memory:u-dev}`; getTask shows such a unit with `assignee: person`).
 
 ## explainConfig keys
 

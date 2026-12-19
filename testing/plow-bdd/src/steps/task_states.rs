@@ -226,12 +226,17 @@ impl PlowWorld {
     /// A task whose code attempt covers all its units, was applied, passed verify and has plumb's
     /// completed review at its head. Needs plumb's model-free checks to go green.
     pub async fn verified_reviewed_task(&mut self) {
+        self.verified_reviewed_units(&["1.1", "1.2"]).await;
+    }
+
+    /// The same, for a code attempt that covers only these units.
+    pub async fn verified_reviewed_units(&mut self, units: &[&str]) {
         self.take_task().await;
         let art = artifact(
             Some(self.patch(&[("src/thing.rs", "pub fn added() {}")])),
             report("patch"),
         );
-        let attempt = self.attempt_with("code", &["1.1", "1.2"], &art).await;
+        let attempt = self.attempt_with("code", units, &art).await;
         let v = self.run_step(&attempt, "validate").await;
         assert_eq!(
             v.status,

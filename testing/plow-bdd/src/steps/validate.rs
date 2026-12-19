@@ -52,10 +52,14 @@ async fn verdict_carries(w: &mut PlowWorld) {
     r.assert_status(200);
     let attempt = w.var("attempt");
     let a = w.get_attempt(&attempt).await;
-    let t = w.get_task().await;
+    let base = w
+        .vars
+        .get("base")
+        .cloned()
+        .unwrap_or_else(|| ids::BASE.into());
     assert_eq!(
         r.field("/baseSha"),
-        t.field("/baseSha"),
+        Some(&json!(base)),
         "the verdict is not bound to the task's base SHA; {}",
         r.describe()
     );
@@ -74,10 +78,17 @@ async fn verdict_carries(w: &mut PlowWorld) {
         "the verdict carries no patch digest; {}",
         r.describe()
     );
+    let built = w.var("patch-digest");
+    assert_eq!(
+        digest.trim_start_matches("sha256:"),
+        built,
+        "the verdict's digest is not the SHA-256 of the patch the attempt left; {}",
+        r.describe()
+    );
     assert_eq!(
         a.field("/artifact/patchDigest").and_then(Value::as_str),
         Some(digest),
-        "the verdict's digest is not the attempt's patch's; {}",
+        "the attempt's artifact names another digest than its verdict; {}",
         a.describe()
     );
     for f in ["/signature", "/keyId"] {
@@ -121,6 +132,9 @@ async fn nothing_signed(w: &mut PlowWorld) {
                 c.name,
                 r.describe()
             );
+        }
+        for (kind, what) in &c.effects {
+            assert_ne!(kind, "verdict", "{}: {what}", c.name);
         }
     }
     if w.cases.is_empty() {
@@ -221,7 +235,15 @@ async fn validate_cases(w: &mut PlowWorld, step: &Step) {
                     }
                 });
                 before = w.mark();
-                w.call_step(&a, "validate", &cred, &ticket, &args).await
+                let r = w.call_step(&a, "validate", &cred, &ticket, &args).await;
+                // The failing setting is the trusted repository's, at a commit later rows run
+                // at too: it must not refuse their runs for them.
+                w.host.with(|s| {
+                    if let Some(p) = s.ci_projects.get_mut(ids::TRUSTED_PROJECT) {
+                        p.hardening_failing_at.remove(&run.commit);
+                    }
+                });
+                r
             }
             "the attempt has not finished" => {
                 w.take_task().await;
@@ -239,33 +261,61 @@ async fn validate_cases(w: &mut PlowWorld, step: &Step) {
             }
             "the attempt is a review attempt, which leaves a report and no patch" => {
                 let review = w.finished_review_attempt().await;
+                w.vars.insert("attempt".into(), review.clone());
                 before = w.mark();
                 w.step_as_far_as_it_goes(&review, "validate").await
             }
             "the artifact does not come from the first execution of the attempt's own run, or that run holds a second artifact of the same name" => {
-                let a = w.finished_attempt().await;
-                let run = w.core_run(&a, "attempt").await;
-                w.host.with(|s| {
-                    if let Some(r) = s.runs.get_mut(&run.id) {
-                        if let Some(list) = r.artifacts.get_mut(artifacts::ATTEMPT) {
-                            let copy: Vec<ArtifactFact> = list.clone();
-                            list.extend(copy);
+                // Both forms are arranged before anything reads the run, so that the core sees
+                // them the first time it looks; each must be refused alike.
+                let mut arranged = Vec::new();
+                for form in ["second execution", "second artifact"] {
+                    w.new_base("");
+                    w.take_task().await;
+                    let art = artifact(Some(w.patch(&[("src/thing.rs", "pub fn added() {}")])), report("patch"));
+                    let (a, run) = w.attempt_run_ended("code", &["1.1"], &art).await;
+                    w.host.with(|s| {
+                        if let Some(list) = s.runs.get_mut(&run).and_then(|r| r.artifacts.get_mut(artifacts::ATTEMPT)) {
+                            match form {
+                                "second execution" => list.iter_mut().for_each(|f| f.execution = 2),
+                                _ => {
+                                    let copy: Vec<ArtifactFact> = list.clone();
+                                    list.extend(copy);
+                                }
+                            }
                         }
-                    }
-                });
+                    });
+                    arranged.push(a);
+                }
                 before = w.mark();
-                w.step_as_far_as_it_goes(&a, "validate").await
+                let mut answers = Vec::new();
+                for a in arranged {
+                    let r = w.step_as_far_as_it_goes(&a, "validate").await;
+                    answers.push((a, r));
+                }
+                let (a, r) = answers
+                    .iter()
+                    .find(|(_, x)| !(x.status == status && x.code() == Some(code.as_str())))
+                    .cloned()
+                    .unwrap_or_else(|| answers[0].clone());
+                w.vars.insert("attempt".into(), a);
+                r
             }
             other => panic!("unmapped case: {other}"),
         };
         w.case(&name, status, &code, Some(r), before);
+        let attempt = w.var("attempt");
+        if let Some(v) = w.verdict_of(&attempt).await {
+            w.case_effect("verdict", format!("the attempt has a verdict: {v}"));
+        }
         w.vars.remove("base");
     }
 }
 
 impl PlowWorld {
     /// A deep review attempt whose job ended with its report. Needs a pull request, hence a
-    /// verdict, and plumb's flag that raises the level.
+    /// verdict; a person with write permission who did not request the task asks for it with
+    /// `/plow review deep` (PLOW-COMMANDS), so no review level rule is assumed.
     pub async fn finished_review_attempt(&mut self) -> String {
         self.applied_attempt().await;
         let number = self.var("pull-request");
@@ -280,31 +330,22 @@ impl PlowWorld {
                 .map(|p| p.head.clone())
                 .unwrap_or_default()
         });
-        self.plumb.with(|p| {
-            p.answers.insert(
-                head.clone(),
-                plow_fakes::plumb::PlumbAnswer::Completed {
-                    findings: vec![],
-                    audit: "recommended".into(),
-                    confidence: 0.2,
-                },
+        let _ = head;
+        let r = self
+            .person_command(ids::LEAD, "/plow review deep", None)
+            .await;
+        assert_eq!(
+            r.status,
+            200,
+            "the arrangement needs a deep review; {}",
+            r.describe()
+        );
+        let review = self.attempt_of_kind("review").await.unwrap_or_else(|| {
+            panic!(
+                "`/plow review deep` started no review attempt; {}",
+                r.describe()
             )
         });
-        let task = self.var("task");
-        let caller = self.team_ci(json!({}));
-        let r = self
-            .call(
-                "POST",
-                &format!("/v1/tasks/{task}/reviews"),
-                Some(json!({ "pullRequest": number, "headSha": head })),
-                caller,
-            )
-            .await;
-        let review = r
-            .field("/deepReview")
-            .and_then(Value::as_str)
-            .map(str::to_string)
-            .unwrap_or_else(|| panic!("the review started no deep review; {}", r.describe()));
         let (inputs, _) = self.receive_inputs(&review).await;
         assert_eq!(inputs.status, 200, "{}", inputs.describe());
         let run = self.core_run(&review, "attempt").await;
@@ -384,7 +425,9 @@ async fn kiro(_w: &mut PlowWorld) {
 
 #[given("a unit that passed verify and review")]
 async fn unit_verified_reviewed(w: &mut PlowWorld) {
-    w.verified_reviewed_task().await;
+    // Only unit 1.1 is verified and reviewed; 1.2 is left open, so that a change that turns
+    // more than that unit's checkbox shows.
+    w.verified_reviewed_units(&["1.1"]).await;
 }
 
 #[when("the core's change turns only that unit's checkbox from `[ ]` to `[x]`")]
@@ -410,8 +453,8 @@ async fn checkbox_through(w: &mut PlowWorld) {
         "the pull request's head does not carry the unit's checkbox turned to [x]:\n{tasks}"
     );
     assert!(
-        tasks.contains("- [x] 1.2 Test the thing") || tasks.contains("- [ ] 1.2 Test the thing"),
-        "the change touched more than the checkbox:\n{tasks}"
+        tasks.contains("- [ ] 1.2 Test the thing"),
+        "the change touched more than that unit's checkbox:\n{tasks}"
     );
     assert_eq!(
         tasks.lines().count(),
@@ -463,12 +506,22 @@ async fn nothing_reaches(w: &mut PlowWorld) {
         w.var("push-before"),
         "the bot-applier pushed"
     );
-    let pushed_swap = w
+    assert_eq!(
+        w.recorder.count("openOrUpdatePullRequest").to_string(),
+        w.var("pr-before"),
+        "the bot-applier opened or updated a pull request"
+    );
+    let reached: Vec<String> = w
         .recorder
-        .of("push")
-        .iter()
-        .any(|c| c.args.to_string().contains("swapped_after_signing"));
-    assert!(!pushed_swap, "the swapped patch reached the code host");
+        .calls()
+        .into_iter()
+        .filter(|c| c.port == "code_host" && c.args.to_string().contains("swapped_after_signing"))
+        .map(|c| c.operation.clone())
+        .collect();
+    assert!(
+        reached.is_empty(),
+        "the swapped patch reached the code host through {reached:?}"
+    );
 }
 
 #[given("a running core")]

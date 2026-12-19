@@ -217,6 +217,24 @@ impl PlowWorld {
         units: &[&str],
         artifact: &AttemptArtifact,
     ) -> String {
+        let (attempt, _) = self.attempt_run_ended(kind, units, artifact).await;
+        let r = self.get_attempt(&attempt).await;
+        assert_eq!(r.status, 200, "{}", r.describe());
+        attempt
+    }
+
+    /// An attempt whose run got its inputs and ended with `artifact`, before anything asked the
+    /// core about it. Gives the attempt and its run. Keeps the patch's SHA-256 as `patch-digest`.
+    pub async fn attempt_run_ended(
+        &mut self,
+        kind: &str,
+        units: &[&str],
+        artifact: &AttemptArtifact,
+    ) -> (String, String) {
+        if let Some(p) = &artifact.patch {
+            self.vars
+                .insert("patch-digest".into(), sha256_hex(p.as_bytes()));
+        }
         let attempt = self.start_attempt(kind, units).await;
         let ticket = self.claim_attempt_ticket(&attempt).await;
         let r = self.call_inputs(&attempt, Caller::Ticket(ticket)).await;
@@ -228,9 +246,32 @@ impl PlowWorld {
         );
         let run = self.core_run(&attempt, "attempt").await;
         self.finish_attempt_run(&run.id, artifact);
-        let r = self.get_attempt(&attempt).await;
-        assert_eq!(r.status, 200, "{}", r.describe());
-        attempt
+        (attempt, run.id)
+    }
+
+    /// The task's attempt of this kind, the newest one, as getTask lists them.
+    pub async fn attempt_of_kind(&mut self, kind: &str) -> Option<String> {
+        let t = self.get_task().await;
+        let ids: Vec<String> = t
+            .field("/attempts")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| {
+                        x.as_str()
+                            .map(str::to_string)
+                            .or_else(|| x.get("id").and_then(Value::as_str).map(str::to_string))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        for id in ids.into_iter().rev() {
+            let a = self.get_attempt(&id).await;
+            if a.field("/kind") == Some(&json!(kind)) {
+                return Some(id);
+            }
+        }
+        None
     }
 
     pub async fn request_step(&mut self, attempt: &str, step: &str) -> Response {

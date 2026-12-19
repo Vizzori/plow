@@ -131,7 +131,24 @@ impl PlowWorld {
             response,
             runs_started: after.runs.saturating_sub(before.runs),
             registrations: after.registrations.saturating_sub(before.registrations),
+            effects: Vec::new(),
         });
+    }
+
+    /// Notes what the last row's call left behind, for a later step to judge.
+    pub fn case_effect(&mut self, kind: &str, what: String) {
+        if let Some(c) = self.cases.last_mut() {
+            c.effects.push((kind.into(), what));
+        }
+    }
+
+    /// How many attempts the task records, as getTask gives them.
+    pub async fn attempts_recorded(&mut self) -> usize {
+        let t = self.get_task().await;
+        t.field("/attempts")
+            .and_then(Value::as_array)
+            .map(Vec::len)
+            .unwrap_or(0)
     }
 
     /// Records a row the suite cannot arrange yet, so that the table fails and names why,
@@ -144,6 +161,7 @@ impl PlowWorld {
             response: None,
             runs_started: 0,
             registrations: 0,
+            effects: Vec::new(),
         });
     }
 
@@ -368,6 +386,9 @@ async fn no_attempt_recorded(w: &mut PlowWorld) {
                 c.name
             );
             assert_eq!(c.runs_started, 0, "{}: a run was started", c.name);
+            for (kind, what) in &c.effects {
+                assert_ne!(kind, "attempt", "{}: {what}", c.name);
+            }
         }
         return;
     }
@@ -450,6 +471,16 @@ async fn nothing_merged(w: &mut PlowWorld) {
     assert!(!merged, "the bot merged a pull request");
 }
 
+/// An attempt's verification as getAttempt gives it. The field is optional in the contract, and
+/// an attempt that leaves it out has had no verification: that reads as `not_run`.
+pub fn verification_of(r: &Response) -> String {
+    match r.field("/verification") {
+        None | Some(Value::Null) => "not_run".into(),
+        Some(Value::String(s)) => s.clone(),
+        Some(other) => other.to_string(),
+    }
+}
+
 #[then("the attempt's verification is unchanged")]
 async fn verification_unchanged(w: &mut PlowWorld) {
     let side = w.vars.get("side-failures").cloned().unwrap_or_default();
@@ -458,10 +489,7 @@ async fn verification_unchanged(w: &mut PlowWorld) {
     let before = w.var("verification-before");
     let r = w.get_attempt(&attempt).await;
     assert_eq!(r.status, 200, "{}", r.describe());
-    let now = r
-        .field("/verification")
-        .map(|v| v.to_string())
-        .unwrap_or_else(|| "null".into());
+    let now = verification_of(&r);
     assert_eq!(
         now,
         before,
@@ -481,11 +509,8 @@ impl PlowWorld {
             "the arrangement reads the attempt; {}",
             r.describe()
         );
-        let v = r
-            .field("/verification")
-            .map(|v| v.to_string())
-            .unwrap_or_else(|| "null".into());
-        self.vars.insert("verification-before".into(), v);
+        self.vars
+            .insert("verification-before".into(), verification_of(&r));
     }
 
     pub fn remember_writes(&mut self) {

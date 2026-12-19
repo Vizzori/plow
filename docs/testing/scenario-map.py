@@ -96,7 +96,7 @@ OVERRIDES = {  # (requirement, scenario) -> (level or None, status note)
     ("PLOW-ARCH-PROTECTED-PATHS", "The adapter's folder is protected"): (None, "the spec-source adapter names its folders: " + PLUMB_LIB),
     ("PLOW-ARCH-PLUMB-INTEGRATOR", "The library is the pinned version"): (None, PLUMB_LIB),
     ("PLOW-VALIDATE", "A clean patch gets a signed verdict"): (None, "written; red. It goes green only with plumb's model-free checks (FEAT-1 Q19)"),
-    ("PLOW-VALIDATE", "An ignore file in the patch does not hide a secret"): (None, "written; red. The secrets check and the SAST/SCA scanners are plumb's model-free checks, so it goes green only with them (FEAT-1 Q19)"),
+    ("PLOW-VALIDATE", "An ignore file in the patch does not hide a secret"): (None, "written; red. **Conflict**: its `.gitleaksignore` is a protected path, so PLOW-VALIDATE wants `protected_path` where the scenario expects `patch_refused` (test-design.md, question 27). The secrets check and the SAST/SCA scanners are plumb's model-free checks (FEAT-1 Q19)"),
     ("PLOW-ARCH-VERDICT-BEFORE-PUSH", "The signing key never leaves the signer"): (None, "blocked: which part runs in which process, and where the key is loaded, is in no requirement or contract (open question); its Given fails with BLOCKED"),
     ("PLOW-SWEEP", "Units that vanished without a merge call a person"): (None, "re-reads units through the adapter: " + PLUMB_LIB),
     ("PLOW-BUDGETS", "The team is alerted at a threshold of its monthly budget"): (None, "blocked: no port, contract or fake says how the core reaches the team's chat channel (open question); its Given fails with BLOCKED"),
