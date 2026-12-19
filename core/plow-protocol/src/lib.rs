@@ -139,6 +139,74 @@ pub mod read_back {
     }
 }
 
+/// The run artifacts the core reads through the CI port's `fetchArtifact`, in the form the core
+/// publishes (PLOW-ARCH-SEALED-CORE, PLOW-VERIFY, PLOW-ATTEMPT-STATES). The agent image and the
+/// CI package write them; nobody reports them.
+pub mod artifacts {
+    use serde::{Deserialize, Serialize};
+
+    /// The name of an attempt's run artifact, which holds its patch and its report.
+    pub const ATTEMPT: &str = "plow-attempt";
+    /// The name of a verify run's artifact, which holds its outcome and its report.
+    pub const VERIFY: &str = "plow-verify";
+
+    /// The report of an attempt, checked against this schema (`plow.attempt-report/v0`).
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct AttemptReport {
+        pub schema: String,
+        /// `patch`, `report`, `blocked` or `cannot_do`; the agent image adds `denials` and `probe`.
+        pub outcome: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub block: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub detail: Option<String>,
+        /// The failing tests the attempt saw, for the progress fingerprint.
+        #[serde(default)]
+        pub failing_tests: Vec<String>,
+        /// The unit steps the attempt took, for the progress fingerprint.
+        #[serde(default)]
+        pub unit_steps: Vec<String>,
+        /// The pull request description the agent asks for; cleaned before it is written.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub pull_request_description: Option<String>,
+        /// Denied actions and probes the agent image recorded.
+        #[serde(default)]
+        pub denials: Vec<String>,
+        #[serde(default)]
+        pub probes: Vec<String>,
+        /// For a review attempt, its findings.
+        #[serde(default)]
+        pub findings: Vec<serde_json::Value>,
+    }
+
+    /// An attempt's run artifact (`plow.attempt-artifact/v0`): the patch, as a unified diff,
+    /// and the report.
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct AttemptArtifact {
+        pub schema: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub patch: Option<String>,
+        pub report: AttemptReport,
+    }
+
+    /// A verify run's artifact (`plow.verify-artifact/v0`).
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct VerifyArtifact {
+        pub schema: String,
+        /// `passed`, `failed` or `no_runnable_tests`.
+        pub outcome: String,
+        pub patch_digest: String,
+        pub report: String,
+    }
+
+    pub const ATTEMPT_SCHEMA: &str = "plow.attempt-artifact/v0";
+    pub const REPORT_SCHEMA: &str = "plow.attempt-report/v0";
+    pub const VERIFY_SCHEMA: &str = "plow.verify-artifact/v0";
+}
+
 /// A refusal, as openapi.yaml's `Error` schema gives it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

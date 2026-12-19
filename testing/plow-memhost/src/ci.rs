@@ -21,6 +21,9 @@ fn down(what: &str) -> PortError {
 impl MemHost {
     /// The workload identity profile the in-memory CI publishes.
     pub fn profile(&self) -> WorkloadIdentityProfile {
+        if let Some(p) = self.with(|s| s.profile_override.clone()) {
+            return p;
+        }
         let c = |claim: &str, holds| ClaimSource {
             claim: claim.into(),
             holds,
@@ -77,8 +80,9 @@ impl MemHost {
         });
         if let (Some(o), Some(e)) = (claims.as_object_mut(), extra.as_object()) {
             for (k, v) in e {
-                if v.is_null() {
-                    o.insert(k.clone(), serde_json::Value::Null);
+                // The string "__absent__" removes the claim; null sets it to null.
+                if v.as_str() == Some("__absent__") {
+                    o.remove(k);
                 } else {
                     o.insert(k.clone(), v.clone());
                 }

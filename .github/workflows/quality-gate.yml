@@ -71,7 +71,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
-      - run: cargo build --locked -p plow-core -p plow-daemon
+      - run: cargo build --locked -p plow-core -p plow-daemon -p sealed-core-check
       - run: cargo test --locked -p plow-bdd --test integration
       - name: Upload the JUnit and Cucumber JSON reports
         if: always()
@@ -108,7 +108,7 @@ jobs:
         run: |
           source <(cargo llvm-cov show-env --export-prefix)
           cargo llvm-cov clean --workspace
-          cargo build --locked -p plow-core -p plow-daemon
+          cargo build --locked -p plow-core -p plow-daemon -p sealed-core-check
           cargo test --locked --workspace --exclude plow-bdd || true
           cargo test --locked -p plow-bdd --test integration || true
           cargo llvm-cov report --lcov --output-path lcov.info \

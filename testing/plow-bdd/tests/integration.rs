@@ -1,14 +1,99 @@
 //! Runs loam's generated Gherkin for plow against the built core.
 //!
-//! `cargo build -p plow-core && cargo test -p plow-bdd --test integration`
+//! ```text
+//! cargo build -p plow-core -p plow-daemon -p sealed-core-check
+//! cargo test -p plow-bdd --test integration
+//! PLOW_BATCH=1 cargo test -p plow-bdd --test integration      # one batch of docs/testing/scenario-map.md
+//! PLOW_SCENARIO="journal" cargo test -p plow-bdd --test integration
+//! ```
 //!
+//! A scenario with a step no definition matches fails: nothing is skipped quietly.
 //! Reports: JUnit XML at `testing/plow-bdd/reports/junit.xml` and Cucumber JSON at
-//! `testing/plow-bdd/reports/cucumber.json`, for CI.
+//! `testing/plow-bdd/reports/cucumber.json`, for CI and for `loam verify --results`.
 
 use cucumber::{writer, writer::Stats as _, World as _, WriterExt as _};
 use plow_bdd::PlowWorld;
 use std::fs::File;
 use std::path::PathBuf;
+
+/// The requirements of each batch, as docs/testing/scenario-map.md orders them.
+const BATCHES: &[(u8, &[&str])] = &[
+    (
+        1,
+        &[
+            "PLOW-ARCH-JOURNAL",
+            "PLOW-TASK-STATES",
+            "PLOW-ATTEMPT-STATES",
+            "PLOW-CONFIG-EXPLAIN",
+            "PLOW-CAPABILITIES",
+            "PLOW-RUN-PROOF",
+            "PLOW-STEP-RUNS",
+            "PLOW-CI-CALLERS",
+            "PLOW-ARCH-SEALED-CORE",
+            "PLOW-ARCH-ADAPTER-CONFORMANCE",
+        ],
+    ),
+    (
+        2,
+        &[
+            "PLOW-ARCH-READ-FROM-BASE",
+            "PLOW-INTAKE",
+            "PLOW-ATTEMPT",
+            "PLOW-BUDGETS",
+            "PLOW-NO-PROGRESS",
+            "PLOW-PORTS",
+            "PLOW-PORT-CODE-HOST",
+            "PLOW-PORT-CI",
+            "PLOW-PORT-TRACKER",
+            "PLOW-ARCH-DRIVER",
+        ],
+    ),
+    (
+        3,
+        &[
+            "PLOW-PROVIDE",
+            "PLOW-VALIDATE",
+            "PLOW-VERIFY",
+            "PLOW-APPLY",
+            "PLOW-ARCH-VERDICT-BEFORE-PUSH",
+            "PLOW-ARCH-PROTECTED-PATHS",
+            "PLOW-ARCH-SINGLE-WRITER",
+        ],
+    ),
+    (
+        4,
+        &[
+            "PLOW-REVIEW",
+            "PLOW-MERGE",
+            "PLOW-RECONCILE",
+            "PLOW-COMMANDS",
+            "PLOW-WAITING",
+            "PLOW-ARCH-NO-APPROVAL",
+            "PLOW-ARCH-RECONCILE",
+            "PLOW-ARCH-PLUMB-INTEGRATOR",
+        ],
+    ),
+    (
+        5,
+        &[
+            "PLOW-SWEEP",
+            "PLOW-EVENT-INTAKE",
+            "PLOW-EVENTS",
+            "PLOW-GATE",
+            "PLOW-ARCH-GATE",
+        ],
+    ),
+    (6, &["PLOW-STEPS-CLI", "PLOW-CLI-COMMANDS"]),
+    (7, &["PLOW-ARCH-NO-KEY-IN-VM"]),
+];
+
+fn requirement_id(description: Option<&str>) -> Option<String> {
+    description?.lines().find_map(|l| {
+        l.trim()
+            .strip_prefix("Requirement-ID:")
+            .map(|r| r.trim().to_string())
+    })
+}
 
 #[tokio::main]
 async fn main() {
@@ -20,7 +105,15 @@ async fn main() {
     std::fs::create_dir_all(&reports).expect("creating the reports directory");
     let junit = File::create(reports.join("junit.xml")).expect("junit.xml");
     let json = File::create(reports.join("cucumber.json")).expect("cucumber.json");
-    let filter = std::env::var("PLOW_SCENARIO").ok();
+    let name_filter = std::env::var("PLOW_SCENARIO").ok();
+    let batch: Option<Vec<&'static str>> = std::env::var("PLOW_BATCH").ok().map(|b| {
+        let n: u8 = b.parse().expect("PLOW_BATCH is a batch number");
+        BATCHES
+            .iter()
+            .find(|(k, _)| *k == n)
+            .map(|(_, r)| r.to_vec())
+            .expect("no such batch")
+    });
 
     let result = PlowWorld::cucumber()
         .max_concurrent_scenarios(4)
@@ -31,9 +124,19 @@ async fn main() {
                 .tee::<PlowWorld, _>(writer::Json::for_tee(json))
                 .normalized(),
         )
-        .filter_run(features, move |_, _, sc| match &filter {
-            Some(f) => sc.name.contains(f.as_str()),
-            None => true,
+        .fail_on_skipped()
+        .filter_run(features, move |feature, _, sc| {
+            let by_name = name_filter
+                .as_ref()
+                .map(|f| sc.name.contains(f.as_str()))
+                .unwrap_or(true);
+            let by_batch = match &batch {
+                None => true,
+                Some(reqs) => requirement_id(feature.description.as_deref())
+                    .map(|r| reqs.contains(&r.as_str()))
+                    .unwrap_or(false),
+            };
+            by_name && by_batch
         })
         .await;
     plow_bdd::postgres::stop();

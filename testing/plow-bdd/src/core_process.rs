@@ -95,7 +95,30 @@ pub async fn start(config_toml: String, dir: PathBuf, urls: CoreUrls) -> Result<
             String::from_utf8_lossy(&out.stderr)
         );
     }
-    let log = std::fs::File::create(dir.join("core.log"))?;
+    start_serving_at(bin, config_path, dir, urls).await
+}
+
+/// Starts `plow-core serve` on an existing config, without migrating (a restart).
+pub async fn start_serving(
+    config_toml: String,
+    dir: PathBuf,
+    urls: CoreUrls,
+) -> Result<CoreProcess> {
+    let config_path = dir.join("deployment.toml");
+    std::fs::write(&config_path, config_toml)?;
+    start_serving_at(binary()?, config_path, dir, urls).await
+}
+
+async fn start_serving_at(
+    bin: PathBuf,
+    config_path: PathBuf,
+    dir: PathBuf,
+    urls: CoreUrls,
+) -> Result<CoreProcess> {
+    let log = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("core.log"))?;
     let mut child = Command::new(&bin)
         .args(["serve", "--config"])
         .arg(&config_path)

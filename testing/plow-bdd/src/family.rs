@@ -50,6 +50,7 @@ teams:
   - id: {TEAM}
     namespace: memory:{TEAM_NS}
     monthlyBudget: 1000
+    dailyCeiling: 100
     budgetAlertPercents: [50, 80, 100]
     attemptsRepository: memory:{ATTEMPTS_REPO}
     attemptsCiProject: memory:{ATTEMPTS_PROJECT}
@@ -110,7 +111,6 @@ testsFirst: false
 budget:
   task: 20
   perAttempt: 4
-  dailyCeiling: 100
 limits:
   attemptsPerStage: 3
   fixCiRounds: 2

@@ -92,11 +92,85 @@ or connection error is a bug of the harness. The conformance suite and the seale
 own tests pass: they test the suite and the check, against the in-memory host and synthetic
 metadata, not plow's core.
 
+## loam
+
+loam is set up as a service repo: `loam.json` binds the service `plow` to the family docs in
+`.loam-docs`, a gitignored clone of `Vizzori/docs` (branch `claude/trusting-fermi-yomwpf`):
+
+```
+git clone --branch claude/trusting-fermi-yomwpf https://github.com/Vizzori/docs .loam-docs
+npx -y @ybotok/loam@0.2.0-alpha.22 doctor
+npx -y @ybotok/loam@0.2.0-alpha.22 gherkin FEAT-0 --service plow   # rewrites testing/plow-bdd/features/loam/
+```
+
+The generated `.feature` files under `testing/plow-bdd/features/loam/` are never edited. `loam
+init` ran with `--no-commands --no-skills`: no agent files and no pre-approved permissions were
+written into this repository.
+
+## Batch 1 as it stands
+
+56 scenarios. 50 are red against the stub: 48 on an assertion about behaviour (a 501 where the
+contract names another answer, a journal with no row, no export, no machine token, no refusal
+of a path-based profile in the core's log), and 2 with no step definitions (the image admission
+scenario, deferred, and "A command in an issue the bot-applier opens runs nothing", batch 4). 6
+are green: four run the conformance suite against the in-memory host made to behave like broken
+adapters, and two check the quality gate (the sealed-core check and CODEOWNERS); none of them
+tests the core.
+
+## Open questions met while writing the tests
+
+These are the owner's; the tests build to the default stated here, and each is a seam above or
+a row in the scenario map.
+
+1. **Everything starts at intake, and intake needs plumb's spec-source adapters.** No scenario
+   that takes a task can go green before plumb's library ships, and every positive flow past
+   validate also needs plumb's model-free checks. Is an interim allowed (for example plow
+   reading its own issue template, or a test-only adapter behind a feature flag), or does plow's
+   implementation wait for plumb? Either needs a decision; the tests do not assume one.
+2. **No schema for plow's config files.** PLOW-CONFIG-EXPLAIN names four layers but no file,
+   path or key. The suite uses a provisional `plow/config v0` (`family.rs`); the keys a
+   ConfigValue reports (`key`) are matched loosely (a key mentioning `ceiling`, `merge`).
+3. **Waivers**: where they live, and how "signed by an administrator" is checked, is not given.
+   The suite puts them in the company layer with a `signedBy` and checks no signature.
+4. **Machine identity tokens (OQ-43)**: the default says the core issues and shows them once,
+   but not through what. The suite expects `plow-core machine-token issue`.
+5. **The journal's chain check outside the host**: who runs it and how is not given. The suite
+   expects `plow-core journal check` over the export directory.
+6. **A step the journal cannot record**: the requirement says the core refuses, with no status
+   or code. The suite expects 409 `precondition_failed` (a precondition it cannot check).
+7. **The release marker**: PLOW-TASK-STATES lets "a plow marker whose setter the host names"
+   reopen a task, but no requirement names that marker. The suite uses `plow:retry`.
+8. **The attempt and verify artifacts' form, and the report schema**, are the core's to publish;
+   the suite fixes a provisional form in `core/plow-protocol` (`plow.attempt-artifact/v0`,
+   `plow.verify-artifact/v0`).
+9. **The model patch check's request and reply** through sluice's trusted edge are not given
+   (OQ-26 leaves the hop undrawn). The fake edge answers `{"verdict":"clean"}` in the Messages
+   format.
+10. **The `read_back` key line and signature header** are "the form the core's steps-protocol
+    schema publishes"; the suite fixes one (seam 4).
+11. **Issue template**: "an issue written from plow's template" has no template yet; the suite
+    uses a provisional body (`steps/ci_callers.rs`).
+12. **The daemon's deployment**: delta.likec4 puts `receiveHostEvent` on the client (the
+    daemon), with no rights, so the daemon is `client/plow-daemon`, not part of the core.
+13. **"A person with the right comments `/plow retry`" on a task with no pull request**
+    (PLOW-TASK-STATES, "A person's answer reopens the task"): an OpenSpec task has nowhere to
+    comment, so the suite answers with the person's own postCommand text, which PLOW-COMMANDS
+    allows with the same right.
+14. **A probe in a code attempt before any pull request** (PLOW-ATTEMPT-STATES): "its pull
+    request is on hold" has no pull request to hold; the suite checks the hold only when the
+    task has one.
+15. **The sluice admin listener's mutual TLS**: the fake admin API is plain HTTP; the core's
+    client certificate is outside this suite.
+16. **sluice's admin API under FEAT-2**: FEAT-2 (in flight) changes plow's gateway adapter; the
+    fake follows FEAT-0's sluice openapi.yaml, and may need to follow FEAT-2's once it is
+    approved.
+
 ## How to run
 
 ```
-cargo build -p plow-core -p plow-daemon
+cargo build -p plow-core -p plow-daemon -p sealed-core-check
 cargo test -p plow-bdd --test integration          # docker must run, or set PLOW_TEST_DATABASE_URL
+PLOW_BATCH=1 cargo test -p plow-bdd --test integration   # one batch of scenario-map.md
 PLOW_SCENARIO="journal" cargo test -p plow-bdd --test integration   # scenarios whose name contains it
 cargo test --workspace --exclude plow-bdd          # unit tests, conformance suite
 cargo run -p sealed-core-check                     # the sealed-core dependency check

@@ -1,0 +1,6 @@
+{
+  "docsDir": ".loam-docs",
+  "service": "plow",
+  "gherkinDir": "testing/plow-bdd/features",
+  "agentProfile": "service"
+}

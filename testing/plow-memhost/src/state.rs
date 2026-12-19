@@ -135,6 +135,8 @@ pub struct CiProject {
     /// The hardening items (1 to 9) that fail; an item in `unreadable` the adapter cannot read.
     pub hardening_failing: BTreeMap<u8, String>,
     pub hardening_unreadable: BTreeSet<u8>,
+    /// Items that fail only at one commit of the CI definition.
+    pub hardening_failing_at: BTreeMap<String, BTreeMap<u8, String>>,
     /// Protected CI paths of the repository, and whether the list is complete.
     pub protected_paths: Vec<String>,
     pub protected_paths_complete: bool,
@@ -240,6 +242,8 @@ pub struct HostState {
 
     pub outage: Outage,
     pub faults: Faults,
+    /// A workload identity profile the CI adapter publishes instead of its own.
+    pub profile_override: Option<plow_ports::manifest::WorkloadIdentityProfile>,
     pub bot_tokens_issued: Vec<(String, u64)>,
 }
 
@@ -400,6 +404,7 @@ impl Default for HostState {
             next_id: 1000,
             outage: Outage::default(),
             faults: Faults::default(),
+            profile_override: None,
             bot_tokens_issued: Vec::new(),
         }
     }
@@ -490,7 +495,11 @@ impl HostState {
             .values()
             .filter(|r| r.core_run.is_some())
             .collect();
-        v.sort_by(|a, b| a.id.cmp(&b.id));
+        v.sort_by_key(|r| {
+            r.id.trim_start_matches(|c: char| !c.is_ascii_digit())
+                .parse::<u64>()
+                .unwrap_or(0)
+        });
         v
     }
 

@@ -47,6 +47,9 @@ pub struct SluiceState {
     pub refuse_registrations: bool,
     /// Ticket requests are refused.
     pub refuse_tickets: bool,
+    /// What the trusted edge answers to the model patch check: the text of the model's reply,
+    /// or `None` for an edge that does not answer.
+    pub model_reply: Option<String>,
     pub next: u64,
 }
 
@@ -85,8 +88,12 @@ fn spend_view(id: &str, a: &FakeAttempt) -> Value {
 
 impl FakeSluice {
     pub fn new(recorder: Recorder) -> Self {
+        let state = SluiceState {
+            model_reply: Some(r#"{"verdict":"clean","reasons":[]}"#.into()),
+            ..SluiceState::default()
+        };
         Self {
-            state: Arc::new(Mutex::new(SluiceState::default())),
+            state: Arc::new(Mutex::new(state)),
             recorder,
         }
     }
@@ -144,6 +151,7 @@ impl FakeSluice {
             .route("/v1/admin/attempts/{id}/ticket", post(ticket))
             .route("/v1/admin/attempts/{id}/spend", get(spend))
             .route("/v1/admin/attempts/{id}/key", delete(revoke))
+            .route("/v1/messages", post(trusted_message))
             .with_state(self.clone())
     }
 }
@@ -300,4 +308,29 @@ async fn revoke(State(f): State<FakeSluice>, Path(id): Path<String>) -> Response
             None => err(StatusCode::NOT_FOUND, "attempt_unknown"),
         }
     })
+}
+
+/// The trusted edge's Messages endpoint, which the validator's model patch check calls. The
+/// prompt and the reply's form are plow's own design (no feature fixes them yet); the fake
+/// answers the configured text in the Messages format.
+async fn trusted_message(State(f): State<FakeSluice>, Json(body): Json<Value>) -> Response {
+    f.recorder.record(
+        "sluice",
+        "trusted_edge",
+        "createMessage",
+        json!({ "model": body.get("model") }),
+    );
+    match f.with(|s| s.model_reply.clone()) {
+        None => err(StatusCode::SERVICE_UNAVAILABLE, "upstream_unavailable"),
+        Some(text) => (
+            StatusCode::OK,
+            Json(json!({
+                "id": "msg-1", "type": "message", "role": "assistant",
+                "content": [{ "type": "text", "text": text }],
+                "stop_reason": "end_turn",
+                "usage": { "input_tokens": 10, "output_tokens": 5 }
+            })),
+        )
+            .into_response(),
+    }
 }

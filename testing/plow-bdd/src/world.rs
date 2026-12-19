@@ -58,6 +58,22 @@ pub struct PlowWorld {
     pub vars: BTreeMap<String, String>,
     pub machine_tokens: BTreeMap<String, String>,
     pub dir: PathBuf,
+    /// The rows of a table of cases, with the answer each got.
+    pub cases: Vec<Case>,
+    /// Keys `read_back` runs made, by run id.
+    pub run_keys: BTreeMap<String, plow_memhost::RunKey>,
+    pub suite_report: Option<plow_conformance::Report>,
+}
+
+/// One row of a refusal table and what happened.
+#[derive(Debug, Clone)]
+pub struct Case {
+    pub name: String,
+    pub status: u16,
+    pub code: String,
+    pub response: Option<Response>,
+    /// Runs the core started on the CI while the call was answered.
+    pub runs_started: usize,
 }
 
 impl std::fmt::Debug for PlowWorld {
@@ -118,6 +134,9 @@ impl PlowWorld {
             vars: BTreeMap::new(),
             machine_tokens: BTreeMap::new(),
             dir,
+            cases: Vec::new(),
+            run_keys: BTreeMap::new(),
+            suite_report: None,
         })
     }
 
@@ -148,6 +167,7 @@ url = "{host}"
 
 [sluice]
 admin_url = "{sluice}"
+trusted_edge_url = "{sluice}"
 
 [plumb]
 url = "{plumb}"
@@ -217,6 +237,24 @@ dir = "{secrets}"
         self.db = Some(db);
         self.core = Some(core);
         Ok(url)
+    }
+
+    /// Stops the core and starts it again on the same database and config, without migrating.
+    pub async fn restart_core(&mut self) -> Result<()> {
+        let Some(mut old) = self.core.take() else {
+            return Ok(());
+        };
+        let _ = old.child.kill().await;
+        let urls = CoreUrls {
+            core: old.urls.core.clone(),
+            inputs: old.urls.inputs.clone(),
+            daemon: None,
+        };
+        let toml = std::fs::read_to_string(&old.config_path)?;
+        drop(old);
+        let core = core_process::start_serving(toml, self.dir.clone(), urls).await?;
+        self.core = Some(core);
+        Ok(())
     }
 
     pub async fn inputs_url(&mut self) -> Result<String> {

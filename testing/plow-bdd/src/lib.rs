@@ -10,6 +10,7 @@
 
 pub mod api;
 pub mod core_process;
+pub mod drive;
 pub mod family;
 pub mod postgres;
 pub mod steps;
