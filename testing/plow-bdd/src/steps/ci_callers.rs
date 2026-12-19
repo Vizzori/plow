@@ -160,7 +160,20 @@ async fn create_without_run(w: &mut PlowWorld) {
 
 #[given("an applied attempt with a signed verdict")]
 async fn applied(w: &mut PlowWorld) {
-    w.applied_attempt().await;
+    // The repository has no runnable tests, so the attempt's verification is needs_person: the
+    // one state in which recordVerification is taken at all, and only from a person
+    // (PLOW-VERIFY). A refusal of the team's CI then has no other cause.
+    w.new_base_profile(
+        &crate::family::profile_yaml("").replace("  test: [\"cargo test\"]\n", "  test: []\n"),
+    );
+    let attempt = w.applied_attempt().await;
+    let a = w.verify_with(&attempt, "no_runnable_tests").await;
+    assert_eq!(
+        a.field("/verification"),
+        Some(&json!("needs_person")),
+        "the arrangement needs a verification a person records; {}",
+        a.describe()
+    );
     w.remember_verification().await;
 }
 

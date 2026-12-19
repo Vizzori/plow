@@ -107,6 +107,46 @@ The generated `.feature` files under `testing/plow-bdd/features/loam/` are never
 init` ran with `--no-commands --no-skills`: no agent files and no pre-approved permissions were
 written into this repository.
 
+## The self-review of batch 1
+
+Before batch 2, batch 1 was reviewed by a reader who had not written it. Its findings were fixed:
+
+- **The fakes now behave as the suite claims.** The in-memory host checks hardening at the
+  commit a run runs, and can move a branch inside `startRun`, after the core's check. A new
+  branch starts from main's tree and history. The patches the suite arranges are in git's
+  form: `git apply --check` takes them at the base (a unit test in `plow-memhost` runs git), and
+  the host applies them when the bot-applier pushes. The host runs `/approve` and `/merge` at the
+  start of a line outside a code fence, so a command the sanitizer left active shows.
+- **The adapters' manifests are set before the core starts**, or the core is restarted on the
+  same database after a change, since a core may read them only at start.
+- **Checks a wrong implementation would pass were tightened:**
+  - a waiting task is asserted as waiting before a person's answer;
+  - the journal's record of a move is looked for only among rows the answer added;
+  - a probe of a review attempt is looked for in the journal;
+  - a lost start must be followed by exactly one new run, and neither the lost run nor the run
+    a person started by hand gets anything;
+  - the journal is read as JSON (`signed` as a value, an execution field of 1 or 2);
+  - config values are found by their exact key;
+  - the waiver is tied to the value it loosens;
+  - a team's CI's verify report is refused while the verification is `needs_person`;
+  - "naming" a capability means the `capability` field;
+  - a marker the sweep ignores must be listed as ignored;
+  - the path-claim profile is checked with a token that carries the path claim;
+  - the agent's text is looked for in every write that reached the host.
+- **Table rows isolate their case**: the merge rows have every other merge condition met, and
+  the unprotected branch carries main's tree.
+- **The journal's checks** skip a migration tool's history table and alter a text column only.
+  They also try the rewrite as the owning migration role, so the triggers are tested and not
+  only the runtime role's rights. The chain check runs after a step has been exported on top of
+  the altered row.
+- **The harness** has a 30 s timeout on every call. It picks the core's ports outside the
+  kernel's ephemeral range, marks the very run it created instead of "the newest", and sorts
+  the journal's rows.
+
+Two findings stay as notes: a "because …" clause after a refusal code is not checked, since no
+field carries the reason; and "no call leaves for a vendor" is checked as "every port call
+reached the in-memory host".
+
 ## Batch 1 as it stands
 
 56 scenarios. 50 are red against the stub: 48 on an assertion about behaviour (a 501 where the
@@ -116,6 +156,17 @@ scenario, deferred, and "A command in an issue the bot-applier opens runs nothin
 are green: four run the conformance suite against the in-memory host made to behave like broken
 adapters, and two check the quality gate (the sealed-core check and CODEOWNERS); none of them
 tests the core.
+
+## Batch 2 as it stands
+
+53 scenarios: PLOW-INTAKE, PLOW-ATTEMPT, PLOW-BUDGETS, PLOW-NO-PROGRESS, the ports,
+PLOW-ARCH-READ-FROM-BASE and PLOW-ARCH-DRIVER. Three scenarios moved: the ticket exchange
+before the first install goes to batch 7 (the agent image), and the two "with and without the
+daemon" scenarios go to batch 5. All 53 are red against the stub. 49 fail on behaviour. 4 fail
+with an explicit BLOCKED:
+
+- three read the spec through plumb's adapters;
+- one alerts the team on a chat channel that no port reaches.
 
 ## Open questions met while writing the tests
 
@@ -164,6 +215,18 @@ a row in the scenario map.
 16. **sluice's admin API under FEAT-2**: FEAT-2 (in flight) changes plow's gateway adapter; the
     fake follows FEAT-0's sluice openapi.yaml, and may need to follow FEAT-2's once it is
     approved.
+17. **The journal and the reads.** Purpose counts getTask and getAttempt among the steps, and
+    PLOW-STEPS-CLI has the journal record every step call; PLOW-TASK-STATES ("A driver reads why
+    a task waits") wants the journal unchanged by getTask. The suite follows the scenario.
+18. **The team's chat channel.** PLOW-BUDGETS alerts the team and PLOW-WAITING sends a digest
+    to "the team's chat channel the config names", but no port, contract or adapter says how the
+    core reaches a chat. The alert scenario is blocked on it.
+19. **The form of the inputs' files.** The bundle and the brief are `FileRef`s with no format;
+    the suite only assumes they are uncompressed, so that a file's content shows in the bytes.
+20. **The journal's columns.** Nothing publishes them; the suite reads rows as JSON and looks for
+    values (`signed`, a field named like `execution`), not for column names.
+21. **How a `/plow retry` reaches a task with no pull request.** Where the code host serves the
+    tracker, the suite comments on the task's issue; otherwise a person's own postCommand text.
 
 ## How to run
 

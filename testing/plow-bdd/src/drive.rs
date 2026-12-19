@@ -13,22 +13,6 @@ use crate::api::{Caller, Response, RunCredential};
 use crate::family::ids;
 use crate::PlowWorld;
 
-/// A unified diff that adds `content` to each path.
-pub fn patch(files: &[(&str, &str)]) -> String {
-    let mut out = String::new();
-    for (path, content) in files {
-        let lines: Vec<&str> = content.lines().collect();
-        out.push_str(&format!(
-            "diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n@@ -0,0 +1,{} @@\n",
-            lines.len()
-        ));
-        for l in lines {
-            out.push_str(&format!("+{l}\n"));
-        }
-    }
-    out
-}
-
 pub fn report(outcome: &str) -> AttemptReport {
     AttemptReport {
         schema: artifacts::REPORT_SCHEMA.into(),
@@ -58,6 +42,25 @@ pub fn sha256_hex(b: &[u8]) -> String {
 }
 
 impl PlowWorld {
+    /// A patch in git's form that writes each `(path, content)` at the task's base: a new file,
+    /// or a whole-file replacement with the base's lines as context (`git apply` takes it).
+    pub fn patch(&self, files: &[(&str, &str)]) -> String {
+        let base = self
+            .vars
+            .get("base")
+            .cloned()
+            .unwrap_or_else(|| ids::BASE.into());
+        let tree = self
+            .host
+            .with(|s| {
+                s.repos
+                    .get(ids::REPO)
+                    .and_then(|r| r.files.get(&base).cloned())
+            })
+            .unwrap_or_default();
+        plow_memhost::patch::make(&tree, files)
+    }
+
     pub fn run_proof_kind(&self) -> RunProofKind {
         self.host.with(|s| s.manifest_ci.run_proof())
     }
@@ -341,7 +344,7 @@ impl PlowWorld {
     pub async fn applied_attempt(&mut self) -> String {
         self.take_task().await;
         let art = artifact(
-            Some(patch(&[("src/thing.rs", "pub fn added() {}")])),
+            Some(self.patch(&[("src/thing.rs", "pub fn added() {}")])),
             report("patch"),
         );
         let attempt = self.attempt_with("code", &["1.1"], &art).await;

@@ -89,7 +89,7 @@ OVERRIDES = {  # (requirement, scenario) -> (level or None, status note)
     ("PLOW-ARCH-ADAPTER-CONFORMANCE", "An adapter without a markup list writes no agent text"): ("integration", "batch 3: needs an applied attempt, hence a signed verdict: " + MODEL_FREE),
     ("PLOW-ARCH-ADAPTER-CONFORMANCE", "A command in agent text runs nothing"): ("integration", "batch 3: " + MODEL_FREE),
     ("PLOW-ARCH-ADAPTER-CONFORMANCE", "A command in an issue the bot-applier opens runs nothing"): ("integration", "batch 4"),
-    ("PLOW-INTAKE", "Calls that intake refuses"): (None, "partly blocked: the rows on adapter output (schema, spec tool version) need plumb's spec-source adapters; the other rows are written"),
+    ("PLOW-INTAKE", "Calls that intake refuses"): (None, "written; red. Two rows (adapter output against its schema, spec tool version) are blocked on plumb's spec-source adapters and fail the table as BLOCKED"),
     ("PLOW-ARCH-READ-FROM-BASE", "loam runs without network or rights"): (None, PLUMB_LIB),
     ("PLOW-ARCH-READ-FROM-BASE", "Output of an unpinned spec tool version is refused"): (None, PLUMB_LIB),
     ("PLOW-ARCH-READ-FROM-BASE", "The attempt branch cannot change the spec it is judged by"): (None, "spec read through plumb's adapters at the base SHA: " + PLUMB_LIB),
@@ -98,6 +98,7 @@ OVERRIDES = {  # (requirement, scenario) -> (level or None, status note)
     ("PLOW-VALIDATE", "A clean patch gets a signed verdict"): (None, MODEL_FREE),
     ("PLOW-VALIDATE", "An ignore file in the patch does not hide a secret"): (None, "the secrets check and SAST/SCA scanners: " + MODEL_FREE),
     ("PLOW-SWEEP", "Units that vanished without a merge call a person"): (None, "re-reads units through the adapter: " + PLUMB_LIB),
+    ("PLOW-BUDGETS", "The team is alerted at a threshold of its monthly budget"): (None, "blocked: no port, contract or fake says how the core reaches the team's chat channel (open question); its Given fails with BLOCKED"),
     ("PLOW-ARCH-SINGLE-WRITER", "Only the bot-applier asks for bot tokens"): ("integration (fake secret manager)", "batch 3"),
     ("PLOW-ARCH-SINGLE-WRITER", "A bot token outlives no write"): ("integration (fake secret manager)", "batch 3"),
     ("PLOW-ARCH-VERSION-SET", "A failing contract test blocks the tag"): (None, "deferred: the rig needs released loam, plumb and sluice to pin"),
@@ -122,23 +123,39 @@ NEEDS_VERDICT_BATCH1 = {
     "The core runs with no vendor", "An adapter without a markup list writes no agent text", "A command in agent text runs nothing",
 }
 
+NEEDS_VERDICT_BATCH2 = {
+    "A round that fixes CI gets the failed logs and no secrets", "A bot's comment does not reach the brief",
+    "Logs of a failed run reach a fix round without secrets", "A head that moved is not merged",
+    "A posture that forbids the push still calls a person", "A mismatch without a tracker goes into the pull request",
+    "A review attempt gets the files that judge it at the base SHA", "A tightened bound applies to a task in flight",
+    "A team's CI cannot change the job that reports on its own code", "A team without the daemon still catches up",
+    "A team's CI cannot apply by itself", "A third round that fixes CI is refused",
+}
+BATCH_OVERRIDE = {
+    "The ticket is exchanged before the first dependency is installed": (7, "component (agent image in a VM)", "batch 7: the order of the exchange, the inputs and the first install is the agent image's"),
+    "The same task with and without the daemon": (5, "integration", "batch 5: needs the daemon as a driver"),
+    "A step run applies with and without the daemon": (5, "integration", "batch 5: needs the daemon as a driver"),
+}
+
 DOWNSTREAM_OF_VERDICT = {"PLOW-APPLY", "PLOW-VERIFY", "PLOW-MERGE", "PLOW-RECONCILE", "PLOW-ARCH-VERDICT-BEFORE-PUSH"}
 
 def classify(req, sc):
     batch, level = REQ.get(req, (None, "?"))
     if req == "PLOW-ARCH-GATEWAY-ADAPTER":
         return batch, level, "deferred: FEAT-2 (in flight) replaces this requirement"
+    if sc in BATCH_OVERRIDE:
+        return BATCH_OVERRIDE[sc]
     if sc in GREEN_NOW:
         lv = OVERRIDES.get((req, sc), (None, ""))[0] or level
         return batch, lv, "written; **green now**: it tests the conformance suite or the quality gate, not the core"
-    if batch == 1 and sc in NEEDS_VERDICT_BATCH1:
+    if batch in (1, 2) and (sc in NEEDS_VERDICT_BATCH1 or sc in NEEDS_VERDICT_BATCH2):
         return batch, OVERRIDES.get((req, sc), (None, ""))[0] or level, "written; red. Its arrangement needs a signed verdict or a validate refusal, so it can go green only with plumb's model-free checks (FEAT-1 Q19)"
     if (req, sc) in OVERRIDES:
         lv, note = OVERRIDES[(req, sc)]
         return batch, lv or level, note
     if batch is None:
         return batch, level, "deferred"
-    note = "written; red" if batch == 1 else f"batch {batch}"
+    note = "written; red" if batch in (1, 2) else f"batch {batch}"
     if req in DOWNSTREAM_OF_VERDICT:
         note += "; its arrangement needs a signed verdict, so it goes green only with plumb's model-free checks (FEAT-1 Q19)"
     return batch, level, note
@@ -150,6 +167,7 @@ print(f"{len(rows)} scenarios. Batches:\n")
 for b, d in BATCH.items():
     print(f"- **{b}** — {d}")
 print("\nEvery scenario's arrangement starts at intakeTask, whose implementation reads units through plumb's spec-source adapters (PLOW-INTAKE). So no scenario that takes a task can go green before plumb's library ships, or before the owner decides an interim (open question Q1 in test-design.md).")
+print("\nA blocked scenario that has step definitions fails with a message that starts with BLOCKED and names what it waits for; it is never skipped.")
 print("\nOrder: `loam tasks FEAT-0 --service plow` lists all 235 scenarios with no dependency between them, interleaving spec and arch requirements. The batches below keep the core first, as asked, and follow loam's frontier inside each batch.")
 print("\nLevels: *integration* is black-box, through openapi.yaml against the built `plow-core`, a real Postgres and the fakes; *conformance* runs the port conformance suite (`testing/plow-conformance`); *quality gate* is a required CI check. Every scenario not marked otherwise is integration-level.\n")
 print("| # | Requirement | Scenario | Batch | Level | Status |")

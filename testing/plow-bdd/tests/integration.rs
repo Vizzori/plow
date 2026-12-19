@@ -87,6 +87,17 @@ const BATCHES: &[(u8, &[&str])] = &[
     (7, &["PLOW-ARCH-NO-KEY-IN-VM"]),
 ];
 
+/// Scenarios that belong to another batch than their requirement's: the agent image's part of
+/// PLOW-ATTEMPT, and the two PLOW-ARCH-DRIVER scenarios that need the daemon.
+const MOVED: &[(&str, u8)] = &[
+    (
+        "The ticket is exchanged before the first dependency is installed",
+        7,
+    ),
+    ("The same task with and without the daemon", 5),
+    ("A step run applies with and without the daemon", 5),
+];
+
 fn requirement_id(description: Option<&str>) -> Option<String> {
     description?.lines().find_map(|l| {
         l.trim()
@@ -106,13 +117,14 @@ async fn main() {
     let junit = File::create(reports.join("junit.xml")).expect("junit.xml");
     let json = File::create(reports.join("cucumber.json")).expect("cucumber.json");
     let name_filter = std::env::var("PLOW_SCENARIO").ok();
-    let batch: Option<Vec<&'static str>> = std::env::var("PLOW_BATCH").ok().map(|b| {
+    let batch: Option<(u8, Vec<&'static str>)> = std::env::var("PLOW_BATCH").ok().map(|b| {
         let n: u8 = b.parse().expect("PLOW_BATCH is a batch number");
-        BATCHES
+        let reqs = BATCHES
             .iter()
             .find(|(k, _)| *k == n)
             .map(|(_, r)| r.to_vec())
-            .expect("no such batch")
+            .expect("no such batch");
+        (n, reqs)
     });
 
     let result = PlowWorld::cucumber()
@@ -132,9 +144,12 @@ async fn main() {
                 .unwrap_or(true);
             let by_batch = match &batch {
                 None => true,
-                Some(reqs) => requirement_id(feature.description.as_deref())
-                    .map(|r| reqs.contains(&r.as_str()))
-                    .unwrap_or(false),
+                Some((n, reqs)) => match MOVED.iter().find(|(name, _)| *name == sc.name) {
+                    Some((_, b)) => b == n,
+                    None => requirement_id(feature.description.as_deref())
+                        .map(|r| reqs.contains(&r.as_str()))
+                        .unwrap_or(false),
+                },
             };
             by_name && by_batch
         })

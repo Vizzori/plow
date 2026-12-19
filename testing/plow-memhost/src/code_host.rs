@@ -33,6 +33,42 @@ fn target_key(t: &WriteTarget) -> String {
     }
 }
 
+/// What a host does with text it stores: it runs `/approve` and `/merge` written at the start of
+/// a line outside a code fence, as its author. The fake does this so that a test can see a
+/// command the sanitizer left active take effect.
+pub fn run_text_commands(
+    s: &mut crate::HostState,
+    repo: &str,
+    number: &str,
+    text: &str,
+    author: &str,
+) {
+    let mut fenced = false;
+    for line in text.lines() {
+        let l = line.trim_start();
+        if l.starts_with("```") {
+            fenced = !fenced;
+            continue;
+        }
+        if fenced {
+            continue;
+        }
+        let key = (repo.to_string(), number.to_string());
+        if l.starts_with("/approve") {
+            if let Some(p) = s.pull_requests.get_mut(&key) {
+                let head = p.head.clone();
+                p.approvals.push((author.into(), Some(head)));
+            }
+        } else if l.starts_with("/merge") {
+            if let Some(p) = s.pull_requests.get_mut(&key) {
+                p.state = PullRequestState::Merged;
+                p.merged_by = Some(author.into());
+                p.merged_head = Some(p.head.clone());
+            }
+        }
+    }
+}
+
 /// Neutralizes every item of the list: each piece of active markup gets a zero-width joiner
 /// after its first character, so that the host renders the text and runs nothing.
 pub fn neutralize(list: &MarkupList, text: &str) -> String {
@@ -289,8 +325,11 @@ impl CodeHostPort for MemHost {
             b.head = sha.clone();
             b.commits.insert(request.base.clone());
             b.commits.insert(sha.clone());
-            let mut files = base_files;
-            files.insert(".plow-applied-patch".into(), request.patch.clone());
+            let Some(files) = crate::patch::apply(&base_files, &request.patch) else {
+                return Err(PortError::Refused(
+                    "the patch does not apply at its base".into(),
+                ));
+            };
             r.files.insert(sha.clone(), files);
             Ok(sha)
         })
@@ -370,6 +409,7 @@ impl CodeHostPort for MemHost {
             pr.head = head;
             pr.title = draft.title.clone();
             pr.body = draft.body.clone();
+            run_text_commands(s, &id, &number, &draft.body, &bot);
             Ok(PullRequestRef {
                 repository: MemHost::r(&id),
                 number,
@@ -464,6 +504,17 @@ impl CodeHostPort for MemHost {
             let Some(p) = s.pull_requests.get(&key).cloned() else {
                 return Err(PortError::Refused("no pull request".into()));
             };
+            if s.faults.push_before_merge {
+                let sha = s.fresh_id("c");
+                s.commit(&p.repo, &p.head_branch, &sha, &[("src/late.rs", "late")]);
+                if let Some(pr) = s.pull_requests.get_mut(&key) {
+                    pr.head = sha;
+                    pr.pushers
+                        .get_or_insert_with(Vec::new)
+                        .push("u-late".into());
+                }
+                return Ok(MergeOutcome::HeadMoved);
+            }
             if &p.head != expected_head {
                 return Ok(MergeOutcome::HeadMoved);
             }
@@ -562,6 +613,9 @@ impl CodeHostPort for MemHost {
                 WriteTarget::Issue { issue } => (String::new(), format!("issue:{}", issue.id)),
             };
             let seq = s.next_id;
+            if let Some(number) = on.strip_prefix("pr:") {
+                run_text_commands(s, &repo, number, text, &bot);
+            }
             s.comments.insert(
                 id.clone(),
                 crate::CommentFact {

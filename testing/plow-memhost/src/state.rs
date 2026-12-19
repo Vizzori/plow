@@ -135,6 +135,9 @@ pub struct CiProject {
     /// The hardening items (1 to 9) that fail; an item in `unreadable` the adapter cannot read.
     pub hardening_failing: BTreeMap<u8, String>,
     pub hardening_unreadable: BTreeSet<u8>,
+    /// The CI's variables and secrets for this project, by name; the host masks their values in
+    /// the logs it gives.
+    pub variables: BTreeMap<String, String>,
     /// Items that fail only at one commit of the CI definition.
     pub hardening_failing_at: BTreeMap<String, BTreeMap<u8, String>>,
     /// Protected CI paths of the repository, and whether the list is complete.
@@ -176,6 +179,9 @@ pub struct ArtifactFact {
     pub recorded_digest: Option<String>,
 }
 
+/// A move of a branch to a new commit with these files: (repository, branch, sha, files).
+pub type BranchMove = (String, String, String, Vec<(String, String)>);
+
 /// Faults a test injects to make the in-memory host behave like a broken adapter, so that the
 /// conformance suite can be shown to catch it.
 #[derive(Debug, Clone, Default)]
@@ -186,6 +192,9 @@ pub struct Faults {
     pub accept_later_key: bool,
     /// Passes the hardening check for a setting it cannot read.
     pub pass_unreadable_hardening: bool,
+    /// Somebody pushes to a pull request's head branch between the core's read of the head and
+    /// its `mergeAtHead`, so the host refuses the merge because the head moved.
+    pub push_before_merge: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -242,6 +251,9 @@ pub struct HostState {
 
     pub outage: Outage,
     pub faults: Faults,
+    /// A one-shot move of a branch, made inside the next `startRun`: after whatever the core
+    /// checked before it asked, and before the run starts. (repository, branch, sha, files).
+    pub move_branch_on_start: Option<BranchMove>,
     /// A workload identity profile the CI adapter publishes instead of its own.
     pub profile_override: Option<plow_ports::manifest::WorkloadIdentityProfile>,
     pub bot_tokens_issued: Vec<(String, u64)>,
@@ -404,6 +416,7 @@ impl Default for HostState {
             next_id: 1000,
             outage: Outage::default(),
             faults: Faults::default(),
+            move_branch_on_start: None,
             profile_override: None,
             bot_tokens_issued: Vec::new(),
         }
@@ -463,6 +476,22 @@ impl HostState {
     /// Adds a commit on top of a branch, with files changed.
     pub fn commit(&mut self, repo: &str, branch: &str, sha: &str, files: &[(&str, &str)]) {
         let r = self.repos.get_mut(repo).expect("repo arranged");
+        if !r.branches.contains_key(branch) {
+            // A new branch starts at the default branch's head, with its history and tree.
+            let from = r
+                .branches
+                .get(&r.default_branch)
+                .cloned()
+                .unwrap_or_default();
+            r.branches.insert(
+                branch.into(),
+                Branch {
+                    head: from.head,
+                    commits: from.commits,
+                    protection: Protection::default(),
+                },
+            );
+        }
         let b = r.branches.entry(branch.into()).or_default();
         let parent = b.head.clone();
         b.head = sha.into();

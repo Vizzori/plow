@@ -4,7 +4,7 @@ use cucumber::{gherkin::Step, given, then, when};
 use serde_json::{json, Value};
 
 use crate::api::Caller;
-use crate::drive::{artifact, patch, report};
+use crate::drive::{artifact, report};
 use crate::family::ids;
 use crate::steps::common::rows;
 use crate::PlowWorld;
@@ -13,7 +13,7 @@ use crate::PlowWorld;
 async fn waits_protected_path(w: &mut PlowWorld) {
     w.take_task().await;
     let art = artifact(
-        Some(patch(&[(".memory-ci.yml", "jobs: {evil: {}}")])),
+        Some(w.patch(&[(".memory-ci.yml", "jobs: {evil: {}}")])),
         report("patch"),
     );
     let attempt = w.attempt_with("code", &["1.1"], &art).await;
@@ -71,19 +71,38 @@ async fn waits_no_progress(w: &mut PlowWorld) {
     w.take_task().await;
     let mut rep = report("patch");
     rep.failing_tests = vec!["tests::thing".into()];
-    let art = artifact(Some(patch(&[("src/thing.rs", "pub fn same() {}")])), rep);
+    let art = artifact(Some(w.patch(&[("src/thing.rs", "pub fn same() {}")])), rep);
     w.attempt_with("code", &["1.1"], &art).await;
     w.attempt_with("code", &["1.1"], &art).await;
     let r = w.create_attempt("code", &["1.1"], json!({})).await;
     r.assert_refused(422, "no_progress");
+    let t = w.get_task().await;
+    assert_eq!(
+        t.field("/state"),
+        Some(&json!("waiting_for_person")),
+        "the arrangement needs a waiting task; {}",
+        t.describe()
+    );
+    assert_eq!(
+        t.field("/waitingFor/kind"),
+        Some(&json!("no_progress")),
+        "{}",
+        t.describe()
+    );
 }
 
 #[when("a person with the right comments `/plow retry` and plow applies it")]
 async fn person_retries(w: &mut PlowWorld) {
     // The task has no pull request and no issue, so the person answers with their own token
-    // (PLOW-COMMANDS); the right is the same as for a comment.
+    // (PLOW-COMMANDS); the right is the same as for a comment. The person is not the requester,
+    // so that the journal's record names somebody the intake did not.
+    let before = w.journal_text().await;
+    w.vars.insert(
+        "journal-before".into(),
+        serde_json::to_string(&before).unwrap_or_default(),
+    );
     let r = w
-        .person_command(ids::MEMBER, "/plow retry", Some("try a different approach"))
+        .person_command(ids::LEAD, "/plow retry", Some("try a different approach"))
         .await;
     r.assert_status(200);
     assert_eq!(
@@ -108,14 +127,20 @@ async fn task_open_again(w: &mut PlowWorld) {
 #[then("the journal records the move with the comment's author")]
 async fn journal_records_move(w: &mut PlowWorld) {
     let task = w.var("task");
-    let rows = w.journal_text().await;
+    let before: Vec<String> = serde_json::from_str(&w.var("journal-before")).unwrap_or_default();
+    let rows: Vec<String> = w
+        .journal_text()
+        .await
+        .into_iter()
+        .filter(|r| !before.contains(r))
+        .collect();
     let found = rows
         .iter()
-        .any(|r| r.contains(&task) && r.contains(ids::MEMBER) && r.contains("open"));
+        .any(|r| r.contains(&task) && r.contains(ids::LEAD) && r.contains("open"));
     assert!(
         found,
-        "no journal row records the task's move to open with its author {}; rows: {rows:#?}",
-        ids::MEMBER
+        "no journal row added by the answer records the task's move to open with its author {}; new rows: {rows:#?}",
+        ids::LEAD
     );
 }
 
@@ -189,7 +214,7 @@ async fn get_task_cases(w: &mut PlowWorld, step: &Step) {
             "no task has that id" => (w.team_ci(json!({})), "no-such-task".to_string()),
             other => panic!("unmapped case: {other}"),
         };
-        let runs = w.core_runs_started();
+        let runs = w.mark();
         let r = w
             .call("GET", &format!("/v1/tasks/{id}"), None, caller)
             .await;
@@ -203,7 +228,7 @@ impl PlowWorld {
     pub async fn verified_reviewed_task(&mut self) {
         self.take_task().await;
         let art = artifact(
-            Some(patch(&[("src/thing.rs", "pub fn added() {}")])),
+            Some(self.patch(&[("src/thing.rs", "pub fn added() {}")])),
             report("patch"),
         );
         let attempt = self.attempt_with("code", &["1.1", "1.2"], &art).await;

@@ -12,7 +12,7 @@ use crate::PlowWorld;
 #[given("a deployment with the daemon switched off, a CI whose run proof is not `none`, and a finished code attempt whose patch passes every model-free check and the model patch check")]
 async fn finished_clean(w: &mut PlowWorld) {
     w.deployment.daemon = false;
-    w.set_run_proof(RunProofKind::Signed);
+    w.set_run_proof(RunProofKind::Signed).await;
     w.finished_attempt().await;
 }
 
@@ -201,10 +201,23 @@ async fn ended_validate_run(w: &mut PlowWorld) {
 async fn new_step_run(w: &mut PlowWorld) {
     let r = w.last().clone();
     r.assert_status(202);
+    let before: usize = w.var("runs-before").parse().unwrap_or(0);
+    assert_eq!(
+        w.core_runs_started(),
+        before + 1,
+        "the core did not start exactly one new run"
+    );
+    let attempt = w.var("attempt");
+    let newest = w.core_run(&attempt, "validate").await;
     assert_ne!(
+        newest.id,
+        w.var("old-run"),
+        "the newest validate run is the ended one"
+    );
+    assert_eq!(
         r.str_field("/ciRun"),
-        format!("memory:{}", w.var("old-run")),
-        "the ended run came back"
+        format!("memory:{}", newest.id),
+        "the answer does not name the new run"
     );
 }
 
@@ -272,17 +285,21 @@ async fn request_step_cases(w: &mut PlowWorld, step: &Step) {
     let merge_on = family::profile_yaml("").replace("merge: off", "merge: on");
     for (name, status, code) in rows(step) {
         w.new_base("");
-        w.set_run_proof(RunProofKind::Signed);
+        // The adapters as the standard arrangement publishes them; a row that needs another
+        // manifest changes it below, and the core restarts to read it.
+        let standard = plow_memhost::manifest(
+            &[
+                Capability::RunProof,
+                Capability::RunReference,
+                Capability::RunArtifact,
+                Capability::DeliveryAuth,
+            ],
+            Some(RunProofKind::Signed),
+        );
+        if w.host.with(|s| s.manifest_ci != standard) {
+            w.change_host(|s| s.manifest_ci = standard.clone()).await;
+        }
         w.host.with(|s| {
-            s.manifest_ci = plow_memhost::manifest(
-                &[
-                    Capability::RunProof,
-                    Capability::RunReference,
-                    Capability::RunArtifact,
-                    Capability::DeliveryAuth,
-                ],
-                Some(RunProofKind::Signed),
-            );
             if let Some(p) = s.ci_projects.get_mut(ids::TRUSTED_PROJECT) {
                 p.hardening_failing.clear();
             }
@@ -295,7 +312,12 @@ async fn request_step_cases(w: &mut PlowWorld, step: &Step) {
             }
             "the caller presents a person's token" => (w.finished_attempt().await, "validate", w.person(ids::MEMBER)),
             "no attempt has that id" => ("no-such-attempt".into(), "validate", w.team_ci(json!({}))),
-            "the step is `merge` and the team did not turn plow merge on" => (w.finished_attempt().await, "merge", w.team_ci(json!({}))),
+            "the step is `merge` and the team did not turn plow merge on" => {
+                // Every other merge condition holds, so only plow merge being off refuses.
+                w.verified_reviewed_task().await;
+                w.approve(ids::LEAD);
+                (w.var("attempt"), "merge", w.team_ci(json!({})))
+            }
             "the step is `validate` and the attempt has not finished" => {
                 w.take_task().await;
                 (w.start_attempt("code", &["1.1"]).await, "validate", w.team_ci(json!({})))
@@ -314,36 +336,41 @@ async fn request_step_cases(w: &mut PlowWorld, step: &Step) {
             }
             "the team's trusted repository fails its hardening check, or the check cannot be done" => {
                 let a = w.finished_attempt().await;
-                w.host.with(|s| { if let Some(p) = s.ci_projects.get_mut(ids::TRUSTED_PROJECT) { p.hardening_failing.insert(3, "a job can run outside the pool".into()); } });
+                w.host.with(|s| {
+                    if let Some(p) = s.ci_projects.get_mut(ids::TRUSTED_PROJECT) {
+                        p.hardening_failing.insert(3, "a job can run outside the pool".into());
+                    }
+                });
                 (a, "validate", w.team_ci(json!({})))
             }
             "the step is `merge`, the team turned plow merge on, and a run of the attempt that counts for plow merge was not proved as `signed` (PLOW-MERGE)" => {
-                w.set_run_proof(RunProofKind::ReadBack);
-                w.host.with(|s| { let sha = s.fresh_id("b"); s.commit(ids::REPO, "main", &sha, &[(".plow/profiles/default.yaml", &merge_on)]); });
-                let base = w.host.with(|s| s.repos.get(ids::REPO).and_then(|r| r.branches.get("main")).map(|b| b.head.clone())).unwrap_or_default();
-                w.vars.insert("base".into(), base);
-                let a = w.applied_attempt().await;
-                w.set_run_proof(RunProofKind::Signed);
-                (a, "merge", w.team_ci(json!({})))
+                // The attempt's runs prove themselves at `read_back`; then the CI is `signed`
+                // again, and every other merge condition holds.
+                w.set_run_proof(RunProofKind::ReadBack).await;
+                w.new_base_profile(&merge_on);
+                w.verified_reviewed_task().await;
+                w.approve(ids::LEAD);
+                w.set_run_proof(RunProofKind::Signed).await;
+                (w.var("attempt"), "merge", w.team_ci(json!({})))
             }
             "the repository's CI has the run proof `none`" => {
                 let a = w.finished_attempt().await;
-                w.host.with(|s| s.manifest_ci.run_proof = None);
+                w.change_host(|s| s.manifest_ci.run_proof = None).await;
                 (a, "validate", w.team_ci(json!({})))
             }
             "the CI adapter cannot give the reference of a run it starts" => {
                 let a = w.finished_attempt().await;
-                w.host.with(|s| s.manifest_ci.capabilities.retain(|c| c.capability != Capability::RunReference));
+                w.change_host(|s| s.manifest_ci.capabilities.retain(|c| c.capability != Capability::RunReference)).await;
                 (a, "validate", w.team_ci(json!({})))
             }
             "the step is `verify` and the CI adapter lacks `run_artifact`" => {
                 let a = w.applied_attempt().await;
-                w.host.with(|s| s.manifest_ci.capabilities.retain(|c| c.capability != Capability::RunArtifact));
+                w.change_host(|s| s.manifest_ci.capabilities.retain(|c| c.capability != Capability::RunArtifact)).await;
                 (a, "verify", w.team_ci(json!({})))
             }
             other => panic!("unmapped case: {other}"),
         };
-        let runs = w.core_runs_started();
+        let before = w.mark();
         let r = w
             .call(
                 "POST",
@@ -352,8 +379,9 @@ async fn request_step_cases(w: &mut PlowWorld, step: &Step) {
                 caller,
             )
             .await;
-        w.case(&name, status, &code, Some(r), runs);
+        w.case(&name, status, &code, Some(r), before);
         w.vars.remove("base");
+        w.vars.remove("pull-request");
     }
 }
 

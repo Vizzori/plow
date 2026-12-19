@@ -130,6 +130,13 @@ impl CiPort for MemHost {
                 .get(&request.project.id)
                 .cloned()
                 .ok_or_else(|| PortError::Refused("no such CI project".into()))?;
+            if let Some((repo, branch, sha, files)) = s.move_branch_on_start.take() {
+                let files: Vec<(&str, &str)> = files
+                    .iter()
+                    .map(|(a, b)| (a.as_str(), b.as_str()))
+                    .collect();
+                s.commit(&repo, &branch, &sha, &files);
+            }
             let commit = s
                 .repos
                 .get(&project.repo)
@@ -460,10 +467,18 @@ impl CiPort for MemHost {
             if s.outage.ci {
                 return Err(down("fetchFailedLogs"));
             }
-            s.runs
+            let r = s
+                .runs
                 .get(&run.id)
-                .map(|r| r.failed_logs.clone())
-                .ok_or_else(|| PortError::Refused("no run".into()))
+                .ok_or_else(|| PortError::Refused("no run".into()))?;
+            // The host masks the values of the project's variables and secrets in its logs.
+            let mut logs = r.failed_logs.clone();
+            if let Some(p) = s.ci_projects.get(&r.project) {
+                for v in p.variables.values().filter(|v| !v.is_empty()) {
+                    logs = logs.replace(v.as_str(), "***");
+                }
+            }
+            Ok(logs)
         })
     }
 
@@ -525,6 +540,17 @@ impl CiPort for MemHost {
                 return Err(PortError::Refused("no project".into()));
             };
             for (item, detail) in &p.hardening_failing {
+                failed.push(HardeningFailure {
+                    item: *item,
+                    detail: detail.clone(),
+                });
+            }
+            for (item, detail) in p
+                .hardening_failing_at
+                .get(definition_commit)
+                .into_iter()
+                .flatten()
+            {
                 failed.push(HardeningFailure {
                     item: *item,
                     detail: detail.clone(),

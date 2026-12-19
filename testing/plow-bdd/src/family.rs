@@ -36,6 +36,9 @@ pub mod ids {
     pub const DAEMON_MACHINE: &str = "m-daemon";
 }
 
+/// AGENTS.md as the target repository holds it at the base SHA.
+pub const BASE_AGENTS_MD: &str = "BASE-AGENTS: run the tests before you finish\n";
+
 /// The company layer: bounds, teams, CI projects, machine identities and people.
 pub fn company_yaml(merge_bound: &str) -> String {
     use ids::*;
@@ -106,11 +109,12 @@ layer: profile
 name: default
 harness: opencode
 model: cheap-model
-order: [plan, tests, code]
+stages: [plan, tests, code]          # the stages the profile turns on; no order is required
 testsFirst: false
 budget:
   task: 20
   perAttempt: 4
+  modelPatchCheck: 0
 limits:
   attemptsPerStage: 3
   fixCiRounds: 2
@@ -123,6 +127,20 @@ sizeCap: 2000
 merge: off                          # off | shadow | on
 {extra}"#
     )
+}
+
+/// A profile with its own task budget and per-attempt limit, in the team's budget unit.
+pub fn profile_with(task: u32, per_attempt: u32, model_patch_check: u32, extra: &str) -> String {
+    profile_yaml(extra)
+        .replace("  task: 20\n", &format!("  task: {task}\n"))
+        .replace(
+            "  perAttempt: 4\n",
+            &format!("  perAttempt: {per_attempt}\n"),
+        )
+        .replace(
+            "  modelPatchCheck: 0\n",
+            &format!("  modelPatchCheck: {model_patch_check}\n"),
+        )
 }
 
 /// Arranges the standard family on the in-memory host: the company's config repository, the
@@ -157,6 +175,7 @@ pub fn arrange(host: &MemHost, profile_extra: &str, merge_bound: &str) {
                     "- [ ] 1.1 Add the thing\n- [ ] 1.2 Test the thing\n",
                 ),
                 ("src/lib.rs", "pub fn thing() {}\n"),
+                ("AGENTS.md", BASE_AGENTS_MD),
                 ("Cargo.lock", "# lock\n"),
                 (".memory-ci.yml", "jobs: {}\n"),
             ],

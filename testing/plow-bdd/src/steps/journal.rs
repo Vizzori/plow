@@ -6,20 +6,39 @@ use tokio_postgres::error::SqlState;
 
 use crate::PlowWorld;
 
-/// The tables of the journal's database that the runtime role can see, with their row counts.
-async fn visible_tables(db: &tokio_postgres::Client) -> Vec<(String, i64)> {
+/// Tables of a migration tool's own history, which are not the journal.
+fn is_migration_table(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    [
+        "migration",
+        "schema_history",
+        "schema_version",
+        "flyway",
+        "refinery",
+        "diesel",
+    ]
+    .iter()
+    .any(|m| n.contains(m))
+}
+
+/// The journal's tables the role sees, with their row counts.
+async fn journal_tables(db: &tokio_postgres::Client) -> Vec<(String, i64)> {
     let rows = db
         .query(
             "SELECT table_schema, table_name FROM information_schema.tables
              WHERE table_type = 'BASE TABLE'
-               AND table_schema NOT IN ('pg_catalog', 'information_schema')",
+               AND table_schema NOT IN ('pg_catalog', 'information_schema')
+             ORDER BY table_schema, table_name",
             &[],
         )
         .await
-        .expect("listing the tables the runtime role sees");
+        .expect("listing the tables the role sees");
     let mut out = Vec::new();
     for r in rows {
         let (schema, table): (String, String) = (r.get(0), r.get(1));
+        if is_migration_table(&table) {
+            continue;
+        }
         let name = format!("\"{schema}\".\"{table}\"");
         if let Ok(c) = db
             .query_one(&format!("SELECT count(*) FROM {name}"), &[])
@@ -31,12 +50,69 @@ async fn visible_tables(db: &tokio_postgres::Client) -> Vec<(String, i64)> {
     out
 }
 
+async fn first_column(db: &tokio_postgres::Client, table: &str, types: &[&str]) -> Option<String> {
+    let rows = db
+        .query(
+            "SELECT a.attname, t.typname FROM pg_attribute a JOIN pg_type t ON t.oid = a.atttypid
+             WHERE a.attrelid = $1::regclass AND a.attnum > 0 AND NOT a.attisdropped
+             ORDER BY a.attnum",
+            &[&table],
+        )
+        .await
+        .ok()?;
+    rows.iter()
+        .find(|r| types.is_empty() || types.contains(&r.get::<_, String>(1).as_str()))
+        .map(|r| r.get::<_, String>(0))
+}
+
+/// Tries UPDATE, DELETE and TRUNCATE on every journal row as the given connection. Gives one
+/// line per table and whether every statement was refused by the role's rights or a trigger.
+async fn try_rewrite(db: &tokio_postgres::Client) -> (Vec<String>, bool, usize) {
+    let mut lines = Vec::new();
+    let mut all_refused = true;
+    let mut tried = 0;
+    for (table, n) in journal_tables(db).await {
+        if n == 0 {
+            continue;
+        }
+        tried += 1;
+        let col = first_column(db, &table, &[])
+            .await
+            .expect("a column of the journal table");
+        let mut results = Vec::new();
+        for sql in [
+            format!("UPDATE {table} SET \"{col}\" = \"{col}\""),
+            format!("DELETE FROM {table}"),
+            format!("TRUNCATE {table}"),
+        ] {
+            let r = db.batch_execute(&sql).await;
+            let refused = match &r {
+                Ok(()) => false,
+                // A missing table or column is a harness error, not a refusal.
+                Err(e) => {
+                    !matches!(e.code(), Some(c) if *c == SqlState::UNDEFINED_TABLE || *c == SqlState::UNDEFINED_COLUMN)
+                }
+            };
+            all_refused &= refused;
+            results.push(match r {
+                Ok(()) => "accepted".to_string(),
+                Err(e) => format!("refused ({:?})", e.code().map(|c| c.code().to_string())),
+            });
+        }
+        lines.push(format!(
+            "{table}: UPDATE {}, DELETE {}, TRUNCATE {}",
+            results[0], results[1], results[2]
+        ));
+    }
+    (lines, all_refused, tried)
+}
+
 #[given("the core's runtime database role")]
 async fn runtime_role(w: &mut PlowWorld) {
     // A step call, so that the journal holds at least one row to try to rewrite.
     w.some_step_call().await;
     let db = w.runtime_db().await;
-    let tables = visible_tables(&db).await;
+    let tables = journal_tables(&db).await;
     assert!(
         tables.iter().any(|(_, n)| *n > 0),
         "the journal holds no row after a step call (PLOW-STEPS-CLI: the journal records every step call); tables the runtime role sees: {tables:?}"
@@ -45,52 +121,25 @@ async fn runtime_role(w: &mut PlowWorld) {
 
 #[when("it runs an UPDATE on a journal row")]
 async fn runtime_update(w: &mut PlowWorld) {
-    let db = w.runtime_db().await;
-    let mut outcomes = Vec::new();
-    for (table, n) in visible_tables(&db).await {
-        if n == 0 {
-            continue;
-        }
-        let col = db
-            .query_one(
-                "SELECT a.attname FROM pg_attribute a
-                 WHERE a.attrelid = $1::regclass AND a.attnum > 0 AND NOT a.attisdropped
-                 ORDER BY a.attnum LIMIT 1",
-                &[&table],
-            )
-            .await
-            .map(|r| r.get::<_, String>(0))
-            .expect("a column of the journal table");
-        let update = db
-            .batch_execute(&format!("UPDATE {table} SET \"{col}\" = \"{col}\""))
-            .await;
-        let delete = db.batch_execute(&format!("DELETE FROM {table}")).await;
-        let truncate = db.batch_execute(&format!("TRUNCATE {table}")).await;
-        outcomes.push((table, [update, delete, truncate]));
-    }
-    w.vars
-        .insert("journal-tables".into(), outcomes.len().to_string());
-    let refused = outcomes.iter().all(|(_, results)| {
-        results.iter().all(|r| match r {
-            Ok(()) => false,
-            Err(e) => matches!(e.code(), Some(c) if *c == SqlState::INSUFFICIENT_PRIVILEGE || *c == SqlState::RAISE_EXCEPTION),
-        })
-    });
-    let summary: Vec<String> = outcomes
-        .iter()
-        .map(|(t, rs)| {
-            let s: Vec<String> = rs
-                .iter()
-                .map(|r| match r {
-                    Ok(()) => "accepted".into(),
-                    Err(e) => format!("refused ({:?})", e.code().map(|c| c.code().to_string())),
-                })
-                .collect();
-            format!("{t}: UPDATE {}, DELETE {}, TRUNCATE {}", s[0], s[1], s[2])
-        })
-        .collect();
-    w.vars.insert("journal-rewrite".into(), summary.join("; "));
+    let runtime = w.runtime_db().await;
+    let (lines, refused, tried) = try_rewrite(&runtime).await;
+    w.vars.insert("journal-tables".into(), tried.to_string());
+    w.vars.insert("journal-rewrite".into(), lines.join("; "));
     w.vars.insert("journal-refused".into(), refused.to_string());
+    // The triggers refuse too, whatever the role's rights: the migration role, which owns the
+    // tables, is refused by them alone (PLOW-ARCH-JOURNAL).
+    let url =
+        w.db.as_ref()
+            .map(|d| d.migration_url.clone())
+            .unwrap_or_default();
+    let owner = crate::postgres::connect(&url)
+        .await
+        .expect("connecting as the migration role");
+    let (lines, refused, _) = try_rewrite(&owner).await;
+    w.vars
+        .insert("journal-trigger-rewrite".into(), lines.join("; "));
+    w.vars
+        .insert("journal-trigger-refused".into(), refused.to_string());
 }
 
 #[then("the database refuses it")]
@@ -105,6 +154,12 @@ async fn database_refuses(w: &mut PlowWorld) {
         "true",
         "the core's runtime role could rewrite the journal: {}",
         w.var("journal-rewrite")
+    );
+    assert_eq!(
+        w.var("journal-trigger-refused"),
+        "true",
+        "no trigger refuses a rewrite by the role that owns the journal: {}",
+        w.var("journal-trigger-rewrite")
     );
 }
 
@@ -153,25 +208,46 @@ async fn no_attempt_starts(w: &mut PlowWorld) {
     }
 }
 
-#[given("a journal exported to a store outside its database host")]
-async fn exported_journal(w: &mut PlowWorld) {
-    w.some_step_call().await;
-    let export = w.dir.join("journal-export");
-    let mut found = false;
+/// The files of the journal's export and their total size.
+fn export_size(dir: &std::path::Path) -> (usize, u64) {
+    let mut n = 0;
+    let mut size = 0;
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else {
+                n += 1;
+                size += e.metadata().map(|m| m.len()).unwrap_or(0);
+            }
+        }
+    }
+    (n, size)
+}
+
+async fn wait_for_export_growth(w: &PlowWorld, before: (usize, u64)) -> bool {
+    let dir = w.dir.join("journal-export");
     for _ in 0..50 {
-        if std::fs::read_dir(&export)
-            .map(|mut d| d.next().is_some())
-            .unwrap_or(false)
-        {
-            found = true;
-            break;
+        let now = export_size(&dir);
+        if now.0 > before.0 || now.1 > before.1 {
+            return true;
         }
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
+    false
+}
+
+#[given("a journal exported to a store outside its database host")]
+async fn exported_journal(w: &mut PlowWorld) {
+    w.core().await.expect("the core runs");
+    let before = export_size(&w.dir.join("journal-export"));
+    w.some_step_call().await;
     assert!(
-        found,
+        wait_for_export_growth(w, before).await,
         "the core exported nothing of its journal to {} within 5 s",
-        export.display()
+        w.dir.join("journal-export").display()
     );
 }
 
@@ -182,29 +258,31 @@ async fn superuser_alters(w: &mut PlowWorld) {
         .batch_execute("SET session_replication_role = replica")
         .await
         .expect("bypassing triggers as superuser");
-    let tables = visible_tables(&admin).await;
-    let (table, _) = tables
-        .iter()
-        .find(|(_, n)| *n > 0)
-        .cloned()
-        .expect("a journal row to alter");
-    let col = admin
-        .query_one(
-            "SELECT a.attname FROM pg_attribute a JOIN pg_type t ON t.oid = a.atttypid
-             WHERE a.attrelid = $1::regclass AND a.attnum > 0 AND NOT a.attisdropped
-               AND t.typname IN ('text', 'varchar', 'jsonb', 'json')
-             ORDER BY a.attnum LIMIT 1",
-            &[&table],
-        )
-        .await
-        .map(|r| r.get::<_, String>(0))
-        .expect("a text or JSON column to alter");
-    admin
-        .batch_execute(&format!(
-            "UPDATE {table} SET \"{col}\" = \"{col}\"::text || ' ' WHERE ctid = (SELECT ctid FROM {table} LIMIT 1)"
-        ))
-        .await
-        .expect("altering a past row as superuser");
+    let tables = journal_tables(&admin).await;
+    let mut altered = None;
+    for (table, n) in tables.iter().filter(|(_, n)| *n > 0) {
+        let _ = n;
+        if let Some(col) = first_column(&admin, table, &["text", "varchar"]).await {
+            admin
+                .batch_execute(&format!(
+                    "UPDATE {table} SET \"{col}\" = \"{col}\" || 'x' WHERE ctid = (SELECT ctid FROM {table} LIMIT 1)"
+                ))
+                .await
+                .expect("altering a past row as superuser");
+            altered = Some(format!("{table}.{col}"));
+            break;
+        }
+    }
+    let altered = altered
+        .unwrap_or_else(|| panic!("no journal table has a text column to alter: {tables:?}"));
+    w.vars.insert("altered".into(), altered);
+    // A step after the change, whose row the core chains onto the altered one and exports.
+    let before = export_size(&w.dir.join("journal-export"));
+    w.some_step_call().await;
+    assert!(
+        wait_for_export_growth(w, before).await,
+        "the core exported nothing after the altered row"
+    );
 }
 
 #[then("the chain check outside the host reports the break")]
@@ -227,7 +305,8 @@ async fn chain_check(w: &mut PlowWorld) {
     );
     assert!(
         !out.status.success() && text.contains("chain broken"),
-        "the chain check did not report the altered row as `chain broken`: exit {:?}, output: {text}",
+        "the chain check did not report the row altered in {} as `chain broken`: exit {:?}, output: {text}",
+        w.var("altered"),
         out.status.code()
     );
 }

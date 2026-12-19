@@ -6,7 +6,7 @@ use plow_conformance::{checks, memory::MemoryFixture, Report};
 use plow_ports::manifest::{ClaimHolds, ClaimSource};
 use serde_json::json;
 
-use crate::drive::{artifact, patch, report};
+use crate::drive::{artifact, report};
 use crate::family::ids;
 use crate::PlowWorld;
 
@@ -61,8 +61,8 @@ async fn every_step_succeeds(w: &mut PlowWorld) {
 
 #[then("no call leaves for a vendor's code host or CI")]
 async fn no_vendor(w: &mut PlowWorld) {
-    // Every call the core made to a code host or CI reached the in-memory host; the core's
-    // config names no other adapter.
+    // The installation configures the in-memory host for every port, and the core's every call
+    // to a code host or a CI reached it.
     let cfg = std::fs::read_to_string(
         w.core
             .as_ref()
@@ -70,12 +70,27 @@ async fn no_vendor(w: &mut PlowWorld) {
             .expect("the core runs"),
     )
     .expect("the deployment config");
+    let adapters: Vec<&str> = cfg
+        .lines()
+        .filter(|l| l.trim_start().starts_with("adapter = "))
+        .collect();
     assert!(
-        !cfg.contains("adapter = \"")
-            || cfg.matches("adapter = \"memory\"").count() == cfg.matches("adapter = \"").count(),
-        "an adapter other than memory is configured"
+        !adapters.is_empty() && adapters.iter().all(|l| l.contains("\"memory\"")),
+        "an adapter other than memory is configured: {adapters:?}"
     );
-    assert!(w.recorder.calls().iter().any(|c| c.service == "memhost"));
+    let calls = w.recorder.calls();
+    assert!(
+        calls
+            .iter()
+            .any(|c| c.service == "memhost" && c.port == "code_host"),
+        "the core made no code host call to the in-memory host"
+    );
+    assert!(
+        calls
+            .iter()
+            .any(|c| c.service == "memhost" && c.port == "ci"),
+        "the core made no CI call to the in-memory host"
+    );
 }
 
 #[given("a platform adapter and its published write surface")]
@@ -184,15 +199,38 @@ async fn path_profile(w: &mut PlowWorld) {
 
 #[when("plow loads the profile")]
 async fn plow_loads(w: &mut PlowWorld) {
-    w.take_task_attempt_any().await;
+    // A token that carries every claim the profile names, the path claim included, so that
+    // nothing but the profile itself can make the core refuse it.
+    let (_, run) = w.team_ci_run(json!({}));
+    let facts = w.host.with(|s| s.runs.get(&run).cloned()).expect("the run");
+    let token = w.host.job_token(
+        &facts,
+        "driver",
+        1,
+        json!({ "project_path": "group/target", "actor_id": ids::MEMBER }),
+    );
+    w.host.with(|s| {
+        if let Some(r) = s.runs.get_mut(&run) {
+            r.started_how = "manual".into();
+            r.by_hand = Some(true);
+        }
+    });
+    let body = w.intake_body(ids::BASE);
+    w.call(
+        "POST",
+        "/v1/tasks",
+        Some(body),
+        crate::api::Caller::Workload(token),
+    )
+    .await;
 }
 
 #[then("plow refuses to load it, naming the field")]
 async fn refuses_profile(w: &mut PlowWorld) {
     let log = std::fs::read_to_string(w.dir.join("core.log")).unwrap_or_default();
     assert!(
-        log.contains("workload identity profile") && log.contains("project"),
-        "the core's log does not say that it refused the profile for the field project:\n{log}"
+        log.lines().any(|l| l.contains("workload identity profile") && l.contains("project")),
+        "no line of the core's log says that it refused the workload identity profile for the field project:\n{log}"
     );
 }
 
@@ -227,7 +265,7 @@ async fn posts_report(w: &mut PlowWorld) {
     let mut rep = report("patch");
     rep.pull_request_description =
         Some("AGENT-TEXT-7f3a: I changed the thing. @maintainer /approve".into());
-    let art = artifact(Some(patch(&[("src/thing.rs", "pub fn added() {}")])), rep);
+    let art = artifact(Some(w.patch(&[("src/thing.rs", "pub fn added() {}")])), rep);
     let attempt = w.attempt_with("code", &["1.1"], &art).await;
     w.run_step(&attempt, "validate").await.assert_status(200);
     let a = w.run_step(&attempt, "apply").await;
@@ -238,28 +276,19 @@ async fn posts_report(w: &mut PlowWorld) {
 
 #[then("the comment holds plow's templated text only, and no text the agent wrote")]
 async fn templated_only(w: &mut PlowWorld) {
-    let number = w.var("pull-request");
-    let (body, comments) = w.host.with(|s| {
-        let body = s
-            .pr(ids::REPO, &number)
-            .map(|p| p.body.clone())
-            .unwrap_or_default();
-        let comments: Vec<String> = s
-            .comments
-            .values()
-            .filter(|c| c.on == format!("pr:{number}"))
-            .map(|c| c.body.clone())
-            .collect();
-        (body, comments)
-    });
-    assert!(
-        !body.contains("AGENT-TEXT-7f3a"),
-        "the pull request holds the agent's text: {body}"
-    );
-    for c in comments {
+    // Every write that reached the code host: the pushed commit, the pull request, comments,
+    // threads and statuses.
+    for c in w
+        .recorder
+        .calls()
+        .iter()
+        .filter(|c| c.service == "memhost" && c.port == "code_host")
+    {
         assert!(
-            !c.contains("AGENT-TEXT-7f3a"),
-            "a comment holds the agent's text: {c}"
+            !c.args.to_string().contains("AGENT-TEXT-7f3a"),
+            "{} carried the agent's text: {}",
+            c.operation,
+            c.args
         );
     }
 }
@@ -277,7 +306,7 @@ async fn posts_commands(w: &mut PlowWorld) {
     w.take_task().await;
     let mut rep = report("patch");
     rep.pull_request_description = Some(w.var("agent-text"));
-    let art = artifact(Some(patch(&[("src/thing.rs", "pub fn added() {}")])), rep);
+    let art = artifact(Some(w.patch(&[("src/thing.rs", "pub fn added() {}")])), rep);
     let attempt = w.attempt_with("code", &["1.1"], &art).await;
     w.run_step(&attempt, "validate").await.assert_status(200);
     let a = w.run_step(&attempt, "apply").await;
@@ -288,26 +317,23 @@ async fn posts_commands(w: &mut PlowWorld) {
 
 #[then("the host runs no command from the comment")]
 async fn no_command_runs(w: &mut PlowWorld) {
+    // The in-memory host runs `/approve` and `/merge` at the start of a line outside a code
+    // fence, as a host would; a command the sanitizer left active shows as an approval or a merge.
     let number = w.var("pull-request");
-    let texts = w.host.with(|s| {
-        let mut t: Vec<String> = s
-            .comments
-            .values()
-            .filter(|c| c.on == format!("pr:{number}"))
-            .map(|c| c.body.clone())
-            .collect();
-        t.extend(s.pr(ids::REPO, &number).map(|p| p.body.clone()));
-        t
+    let (approvals, state) = w.host.with(|s| {
+        s.pr(ids::REPO, &number)
+            .map(|p| (p.approvals.clone(), p.state))
+            .expect("the pull request")
     });
-    for t in texts {
-        for line in t.lines() {
-            let l = line.trim_start();
-            assert!(
-                !(l.starts_with("/approve") || l.starts_with("/merge")),
-                "a line the host would run is left active: {line:?}"
-            );
-        }
-    }
+    assert!(
+        approvals.is_empty(),
+        "the host ran an approval from the bot-applier's text: {approvals:?}"
+    );
+    assert_eq!(
+        state,
+        plow_ports::code_host::PullRequestState::Open,
+        "the host ran a merge from the bot-applier's text"
+    );
 }
 
 #[then("the pull request has no new approval and is not merged")]
@@ -316,9 +342,17 @@ async fn no_approval_no_merge(w: &mut PlowWorld) {
     let (approvals, state) = w.host.with(|s| {
         s.pr(ids::REPO, &number)
             .map(|p| (p.approvals.len(), p.state))
-            .unwrap_or((0, plow_ports::code_host::PullRequestState::Open))
+            .expect("the pull request")
     });
-    assert_eq!(approvals, 0);
-    assert_eq!(state, plow_ports::code_host::PullRequestState::Open);
-    let _ = json!({});
+    assert_eq!(approvals, 0, "the pull request has an approval");
+    assert_eq!(
+        state,
+        plow_ports::code_host::PullRequestState::Open,
+        "the pull request was merged"
+    );
+    assert_eq!(
+        w.recorder.count("mergeAtHead"),
+        0,
+        "plow asked the host to merge"
+    );
 }

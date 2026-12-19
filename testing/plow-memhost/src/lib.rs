@@ -13,6 +13,7 @@ pub mod ci;
 pub mod code_host;
 pub mod events;
 pub mod issuer;
+pub mod patch;
 pub mod recorder;
 pub mod server;
 pub mod state;

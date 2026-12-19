@@ -1,4 +1,7 @@
 //! PLOW-CONFIG-EXPLAIN and the config side of PLOW-CAPABILITIES.
+//!
+//! A `ConfigValue.key` is the setting's path in the provisional `plow/config v0` schema
+//! (docs/testing/config-schema-v0.md): `merge`, `harness`, `specSource`, `budget.dailyCeiling`.
 
 use cucumber::{gherkin::Step, given, then, when};
 use serde_json::{json, Value};
@@ -8,51 +11,28 @@ use crate::family::{self, ids};
 use crate::steps::common::rows;
 use crate::PlowWorld;
 
-fn values(w: &PlowWorld) -> Vec<Value> {
-    w.last()
-        .field("/values")
+fn value(w: &PlowWorld, key: &str) -> Value {
+    let r = w.last();
+    r.field("/values")
         .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default()
-}
-
-/// The values whose key mentions every word given, case-insensitively.
-fn find<'a>(vals: &'a [Value], words: &[&str]) -> Vec<&'a Value> {
-    vals.iter()
-        .filter(|v| {
-            let k = v
-                .get("key")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_ascii_lowercase();
-            words.iter().all(|w| k.contains(w))
+        .and_then(|vals| {
+            vals.iter()
+                .find(|v| v.get("key") == Some(&json!(key)))
+                .cloned()
         })
-        .collect()
+        .unwrap_or_else(|| {
+            panic!(
+                "the explanation has no value with the key {key}; {}",
+                r.describe()
+            )
+        })
 }
 
 fn is_off(v: &Value) -> bool {
-    matches!(v.get("value"), Some(Value::Bool(false)))
-        || matches!(
-            v.get("value").and_then(Value::as_str),
-            Some("off") | Some("forbidden") | Some("false")
-        )
+    matches!(v.get("value"), Some(Value::Bool(false))) || v.get("value") == Some(&json!("off"))
 }
 
 impl PlowWorld {
-    /// A new base whose repository profile carries `profile_extra`, at which explainConfig is asked.
-    fn rebase_profile(&self, profile_extra: &str) {
-        let sha = self.host.with(|s| s.fresh_id("b"));
-        let profile = family::profile_yaml(profile_extra);
-        self.host.with(|s| {
-            s.commit(
-                ids::REPO,
-                "main",
-                &sha,
-                &[(".plow/profiles/default.yaml", &profile)],
-            )
-        });
-    }
-
     async fn explain(&mut self, caller: Caller, sha: Option<&str>) -> crate::api::Response {
         let mut path = format!("/v1/config/explain?repository=memory:{}", ids::REPO);
         if let Some(s) = sha {
@@ -60,12 +40,25 @@ impl PlowWorld {
         }
         self.call("GET", &path, None, caller).await
     }
+
+    /// Commits a profile to the protected default branch, which explainConfig reads at its head.
+    fn head_profile(&self, profile: &str) {
+        self.host.with(|s| {
+            let sha = s.fresh_id("b");
+            s.commit(
+                ids::REPO,
+                "main",
+                &sha,
+                &[(".plow/profiles/default.yaml", profile)],
+            );
+        });
+    }
 }
 
 #[given("a company bound for the budget ceiling, a namespace that sets the spec source, and a repository profile that sets the harness")]
 async fn layered(_w: &mut PlowWorld) {
-    // The standard arrangement: the company sets the daily ceiling and bounds it, the team's
-    // namespace sets the spec source, and the repository's profile sets the harness.
+    // The standard arrangement: the company sets the team's daily ceiling and bounds it, the
+    // team's namespace sets the spec source, and the repository's profile sets the harness.
 }
 
 #[when("a person calls explainConfig for that repository")]
@@ -78,74 +71,57 @@ async fn person_explains(w: &mut PlowWorld) {
     "plow answers 200 with each value and the layer it came from: company, namespace or profile"
 )]
 async fn each_value_layer(w: &mut PlowWorld) {
-    let r = w.last().clone();
-    r.assert_status(200);
-    let vals = values(w);
-    let by_value = |x: &str| {
-        vals.iter()
-            .find(|v| v.get("value") == Some(&json!(x)))
-            .and_then(|v| v.get("layer"))
-            .cloned()
-    };
+    w.last().clone().assert_status(200);
+    let spec = value(w, "specSource");
     assert_eq!(
-        by_value("openspec"),
-        Some(json!("namespace")),
-        "the spec source does not name the namespace layer; {}",
-        r.describe()
+        (spec.get("value"), spec.get("layer")),
+        (Some(&json!("openspec")), Some(&json!("namespace"))),
+        "{spec}"
+    );
+    let harness = value(w, "harness");
+    assert_eq!(
+        (harness.get("value"), harness.get("layer")),
+        (Some(&json!("opencode")), Some(&json!("profile"))),
+        "{harness}"
+    );
+    let ceiling = value(w, "budget.dailyCeiling");
+    assert_eq!(
+        (ceiling.get("value"), ceiling.get("layer")),
+        (Some(&json!(100)), Some(&json!("company"))),
+        "{ceiling}"
     );
     assert_eq!(
-        by_value("opencode"),
-        Some(json!("profile")),
-        "the harness does not name the profile layer; {}",
-        r.describe()
-    );
-    let ceiling = find(&vals, &["ceiling"]);
-    assert!(
-        ceiling
-            .iter()
-            .any(|v| v.get("layer") == Some(&json!("company"))),
-        "the daily ceiling does not name the company layer; {}",
-        r.describe()
+        ceiling.get("bound"),
+        Some(&json!(100)),
+        "the company's bound is not shown; {ceiling}"
     );
 }
 
 #[given("a company that does not allow plow merge, and a repository config that turns it on")]
 async fn company_forbids_merge(w: &mut PlowWorld) {
     w.company_layer("forbidden", "");
-    w.rebase_profile("");
-    w.host.with(|s| {
-        let sha = s.fresh_id("b");
-        s.commit(
-            ids::REPO,
-            "main",
-            &sha,
-            &[(
-                ".plow/profiles/default.yaml",
-                &family::profile_yaml("").replace("merge: off", "merge: on"),
-            )],
-        );
-    });
+    w.head_profile(&family::profile_yaml("").replace("merge: off", "merge: on"));
 }
 
 #[then("plow merge shows as off from the company layer, with a note that the repository value lost to the bound")]
 async fn merge_off_company(w: &mut PlowWorld) {
-    let r = w.last().clone();
-    r.assert_status(200);
-    let vals = values(w);
-    let merge = find(&vals, &["merge"]);
-    let v = merge
-        .first()
-        .unwrap_or_else(|| panic!("no value for plow merge; {}", r.describe()));
-    assert!(is_off(v), "plow merge is not off; {v}");
+    w.last().clone().assert_status(200);
+    let v = value(w, "merge");
+    assert!(is_off(&v), "plow merge is not off; {v}");
     assert_eq!(
         v.get("layer"),
         Some(&json!("company")),
         "plow merge does not come from the company layer; {v}"
     );
+    assert_eq!(
+        v.get("bound"),
+        Some(&json!("forbidden")),
+        "the company's bound is not shown; {v}"
+    );
     let note = v.get("note").and_then(Value::as_str).unwrap_or("");
     assert!(
         !note.is_empty(),
-        "no note says the repository value lost to the bound; {v}"
+        "no note says that the repository's value lost to the bound; {v}"
     );
 }
 
@@ -155,7 +131,7 @@ async fn waiver(w: &mut PlowWorld) {
         r#"waivers:
   - id: w-1
     repository: memory:{}
-    setting: dailyCeilingMax
+    bound: dailyCeilingMax
     value: 150
     expires: 2099-12-31
     reason: quarter-end migration
@@ -164,18 +140,22 @@ async fn waiver(w: &mut PlowWorld) {
         ids::REPO
     );
     w.company_layer("allowed", &extra);
+    // The profile asks for more than the company's bound of 100; the waiver lets it.
+    w.head_profile(&family::profile_yaml("").replace(
+        "  modelPatchCheck: 0\n",
+        "  modelPatchCheck: 0\n  dailyCeiling: 150\n",
+    ));
 }
 
 #[then("the loosened value shows the waiver layer, its expiry and its reason")]
 async fn waiver_layer(w: &mut PlowWorld) {
     let r = w.last().clone();
     r.assert_status(200);
-    let vals = values(w);
-    assert!(
-        vals.iter()
-            .any(|v| v.get("layer") == Some(&json!("waiver"))),
-        "no value shows the waiver layer; {}",
-        r.describe()
+    let v = value(w, "budget.dailyCeiling");
+    assert_eq!(
+        (v.get("value"), v.get("layer")),
+        (Some(&json!(150)), Some(&json!("waiver"))),
+        "the loosened daily ceiling does not show the waiver layer; {v}"
     );
     let waivers = r
         .field("/waivers")
@@ -200,7 +180,7 @@ async fn enabled_repo(_w: &mut PlowWorld) {}
 #[when("a caller calls explainConfig in each case below")]
 async fn explain_cases(w: &mut PlowWorld, step: &Step) {
     for (name, status, code) in rows(step) {
-        let runs = w.core_runs_started();
+        let before = w.mark();
         let r = match name.as_str() {
             "the call carries no valid token" => w.explain(Caller::Garbage, None).await,
             "the caller cannot read the repository" => {
@@ -208,44 +188,31 @@ async fn explain_cases(w: &mut PlowWorld, step: &Step) {
                 w.explain(c, None).await
             }
             "the SHA is on an unprotected branch" => {
+                // The branch holds main's tree, so its config could be read; only its
+                // protection is missing.
                 w.host.with(|s| s.commit(ids::REPO, "feature/x", "f1", &[]));
                 let c = w.person(ids::MEMBER);
                 w.explain(c, Some("f1")).await
             }
             other => panic!("unmapped case: {other}"),
         };
-        w.case(&name, status, &code, Some(r), runs);
+        w.case(&name, status, &code, Some(r), before);
     }
 }
 
 #[given("a company and a team that both turn plow merge on, for a repository whose CI has the run proof `read_back`")]
 async fn merge_on_read_back(w: &mut PlowWorld) {
     w.company_layer("allowed", "");
-    w.host.with(|s| {
-        let sha = s.fresh_id("b");
-        s.commit(
-            ids::REPO,
-            "main",
-            &sha,
-            &[(
-                ".plow/profiles/default.yaml",
-                &family::profile_yaml("").replace("merge: off", "merge: on"),
-            )],
-        );
-        s.manifest_ci.run_proof = Some(plow_protocol::RunProofKind::ReadBack);
-    });
+    w.head_profile(&family::profile_yaml("").replace("merge: off", "merge: on"));
+    w.host
+        .with(|s| s.manifest_ci.run_proof = Some(plow_protocol::RunProofKind::ReadBack));
 }
 
 #[then("plow merge shows as off from the invariant layer, naming the capability run_proof")]
 async fn merge_off_invariant(w: &mut PlowWorld) {
-    let r = w.last().clone();
-    r.assert_status(200);
-    let vals = values(w);
-    let merge = find(&vals, &["merge"]);
-    let v = merge
-        .first()
-        .unwrap_or_else(|| panic!("no value for plow merge; {}", r.describe()));
-    assert!(is_off(v), "plow merge is not off; {v}");
+    w.last().clone().assert_status(200);
+    let v = value(w, "merge");
+    assert!(is_off(&v), "plow merge is not off; {v}");
     assert_eq!(v.get("layer"), Some(&json!("invariant")), "{v}");
     assert_eq!(v.get("capability"), Some(&json!("run_proof")), "{v}");
 }

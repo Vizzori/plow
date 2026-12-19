@@ -46,12 +46,13 @@ async fn request_merge(w: &mut PlowWorld) {
 
 #[given("an adapter whose capabilities manifest declares `label_history` missing, and a pull request of a waiting task on which someone set the plow marker that releases it")]
 async fn no_label_history(w: &mut PlowWorld) {
-    w.waiting_task_with_pull_request().await;
+    // The manifest is set before the core starts, which may read it only then.
     w.host.with(|s| {
         s.manifest_code_host
             .capabilities
             .retain(|c| c.capability != plow_protocol::Capability::LabelHistory)
     });
+    w.waiting_task_with_pull_request().await;
     w.marker_set_by(Some(ids::MEMBER));
 }
 
@@ -70,19 +71,29 @@ async fn scheduled_sweep(w: &mut PlowWorld) {
 async fn no_marker_applied(w: &mut PlowWorld) {
     let r = w.last().clone();
     r.assert_status(200);
-    let applied = r
+    let commands = r
         .field("/commands")
         .and_then(Value::as_array)
-        .map(|a| {
-            a.iter().any(|c| {
-                c.get("command") == Some(&json!("marker"))
-                    && c.get("outcome") == Some(&json!("applied"))
-            })
-        })
-        .unwrap_or(false);
+        .cloned()
+        .unwrap_or_default();
+    let markers: Vec<&Value> = commands
+        .iter()
+        .filter(|c| c.get("command") == Some(&json!("marker")))
+        .collect();
     assert!(
-        !applied,
+        markers
+            .iter()
+            .all(|c| c.get("outcome") != Some(&json!("applied"))),
         "the sweep applied a marker whose setter the host cannot name; {}",
+        r.describe()
+    );
+    // The sweep found the marker and says it ignored it (SweepResult.commands lists markers it
+    // applied or ignored), so a sweep that never looked at markers does not pass.
+    assert!(
+        markers
+            .iter()
+            .any(|c| c.get("outcome") == Some(&json!("ignored"))),
+        "the sweep does not list the marker it ignored; {}",
         r.describe()
     );
 }
@@ -138,13 +149,9 @@ impl PlowWorld {
 
     /// The repository's scheduled CI run on its protected default branch calls the sweep.
     pub async fn scheduled_sweep(&mut self) -> crate::api::Response {
-        let caller = self.team_ci(json!({}));
+        let (caller, run) = self.team_ci_run(json!({}));
         self.host.with(|s| {
-            if let Some(r) = s
-                .runs
-                .values_mut()
-                .max_by_key(|r| r.id.trim_start_matches("run").parse::<u64>().unwrap_or(0))
-            {
+            if let Some(r) = s.runs.get_mut(&run) {
                 r.started_how = "schedule".into();
                 r.started_by = None;
                 r.by_hand = Some(false);

@@ -63,6 +63,8 @@ pub struct PlowWorld {
     /// Keys `read_back` runs made, by run id.
     pub run_keys: BTreeMap<String, plow_memhost::RunKey>,
     pub suite_report: Option<plow_conformance::Report>,
+    /// Every intake body a scenario sent, to check afterwards that a refused one recorded no task.
+    pub intakes: Vec<Value>,
 }
 
 /// One row of a refusal table and what happened.
@@ -74,6 +76,15 @@ pub struct Case {
     pub response: Option<Response>,
     /// Runs the core started on the CI while the call was answered.
     pub runs_started: usize,
+    /// Attempts the core registered with the gateway while the call was answered.
+    pub registrations: usize,
+}
+
+/// What the fakes had seen before a call, to tell what the call caused.
+#[derive(Debug, Clone, Copy)]
+pub struct Mark {
+    pub runs: usize,
+    pub registrations: usize,
 }
 
 impl std::fmt::Debug for PlowWorld {
@@ -128,7 +139,10 @@ impl PlowWorld {
             deployment: Deployment::default(),
             db: None,
             core: None,
-            http: reqwest::Client::new(),
+            http: reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(30))
+                .build()
+                .expect("an HTTP client"),
             last: None,
             responses: Vec::new(),
             vars: BTreeMap::new(),
@@ -137,6 +151,7 @@ impl PlowWorld {
             cases: Vec::new(),
             run_keys: BTreeMap::new(),
             suite_report: None,
+            intakes: Vec::new(),
         })
     }
 
@@ -257,6 +272,17 @@ dir = "{secrets}"
         Ok(())
     }
 
+    /// Changes what the adapters publish (manifests, profile, lists). The core may read them
+    /// once at start, so a running core is restarted on the same database to see the change.
+    pub async fn change_host(&mut self, f: impl FnOnce(&mut plow_memhost::HostState)) {
+        self.host.with(f);
+        if self.core.is_some() {
+            self.restart_core()
+                .await
+                .expect("restarting plow-core after the adapters changed");
+        }
+    }
+
     pub async fn inputs_url(&mut self) -> Result<String> {
         self.core().await?;
         Ok(self
@@ -332,6 +358,11 @@ dir = "{secrets}"
     /// repository's protected default branch. `extra` overrides claims; a null removes nothing
     /// but sets the claim to null.
     pub fn team_ci(&self, extra: Value) -> Caller {
+        self.team_ci_run(extra).0
+    }
+
+    /// The same, and the id of the run whose job holds the token.
+    pub fn team_ci_run(&self, extra: Value) -> (Caller, String) {
         let run = self.host.with(|s| {
             let id = s.fresh_id("run");
             let facts = plow_memhost::RunFacts {
@@ -357,7 +388,8 @@ dir = "{secrets}"
             s.runs.insert(id, facts.clone());
             facts
         });
-        Caller::Workload(self.host.job_token(&run, "driver", 1, extra))
+        let token = self.host.job_token(&run, "driver", 1, extra);
+        (Caller::Workload(token), run.id)
     }
 
     /// The machine identity's token, which the core issues and shows once (OQ-43's default):

@@ -60,9 +60,20 @@ fn built(var: &str, name: &str) -> Result<PathBuf> {
     Ok(p)
 }
 
+/// A local address for the core to listen on. Ports come from a range below the kernel's
+/// ephemeral ports, so no fake that binds port 0 can take one between this choice and the core's
+/// bind; each is checked free first.
 pub fn free_addr() -> Result<String> {
-    let l = std::net::TcpListener::bind("127.0.0.1:0")?;
-    Ok(l.local_addr()?.to_string())
+    use std::sync::atomic::{AtomicU16, Ordering};
+    static NEXT: AtomicU16 = AtomicU16::new(0);
+    let start = 21000 + (std::process::id() % 40) as u16 * 200;
+    for _ in 0..8000 {
+        let port = start + NEXT.fetch_add(1, Ordering::SeqCst) % 8000;
+        if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
+            return Ok(format!("127.0.0.1:{port}"));
+        }
+    }
+    anyhow::bail!("no free port for the core in 21000..29000")
 }
 
 pub async fn wait_until_listening(addr: &str, child: &mut Child) -> Result<()> {

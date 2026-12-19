@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 
 use crate::api::{Caller, Response};
 use crate::family::{self, ids};
-use crate::world::Case;
+use crate::world::{Case, Mark};
 use crate::PlowWorld;
 
 impl PlowWorld {
@@ -22,13 +22,9 @@ impl PlowWorld {
     /// A team CI token of a run a person with write permission started by hand on the protected
     /// default branch: the caller from whom intake takes a file-based task (PLOW-INTAKE).
     pub fn hand_started_ci(&self) -> Caller {
-        let caller = self.team_ci(json!({ "actor_id": ids::MEMBER }));
+        let (caller, run) = self.team_ci_run(json!({ "actor_id": ids::MEMBER }));
         self.host.with(|s| {
-            if let Some(r) = s
-                .runs
-                .values_mut()
-                .max_by_key(|r| r.id.trim_start_matches("run").parse::<u64>().unwrap_or(0))
-            {
+            if let Some(r) = s.runs.get_mut(&run) {
                 r.started_how = "manual".into();
                 r.by_hand = Some(true);
             }
@@ -93,6 +89,12 @@ impl PlowWorld {
         });
     }
 
+    /// intakeTask with this body and caller; the body is kept for `no task is recorded`.
+    pub async fn intake(&mut self, body: Value, caller: Caller) -> Response {
+        self.intakes.push(body.clone());
+        self.call("POST", "/v1/tasks", Some(body), caller).await
+    }
+
     /// Any driver call, so that the journal holds the record of one step call.
     pub async fn some_step_call(&mut self) -> Response {
         let caller = self.team_ci(json!({}));
@@ -104,6 +106,14 @@ impl PlowWorld {
         self.recorder.count("startRun")
     }
 
+    /// What the fakes have seen so far, before a call whose effects a row checks.
+    pub fn mark(&self) -> Mark {
+        Mark {
+            runs: self.core_runs_started(),
+            registrations: self.recorder.count("registerAttempt"),
+        }
+    }
+
     /// Records a row of a refusal table.
     pub fn case(
         &mut self,
@@ -111,15 +121,29 @@ impl PlowWorld {
         status: u16,
         code: &str,
         response: Option<Response>,
-        runs_before: usize,
+        before: Mark,
     ) {
-        let runs_started = self.core_runs_started().saturating_sub(runs_before);
+        let after = self.mark();
         self.cases.push(Case {
             name: name.into(),
             status,
             code: code.into(),
             response,
-            runs_started,
+            runs_started: after.runs.saturating_sub(before.runs),
+            registrations: after.registrations.saturating_sub(before.registrations),
+        });
+    }
+
+    /// Records a row the suite cannot arrange yet, so that the table fails and names why,
+    /// while the other rows are still tried.
+    pub fn blocked_case(&mut self, name: &str, status: u16, code: &str, why: &str) {
+        self.cases.push(Case {
+            name: format!("{name} [blocked: {why}]"),
+            status,
+            code: code.into(),
+            response: None,
+            runs_started: 0,
+            registrations: 0,
         });
     }
 
@@ -172,42 +196,119 @@ async fn refuses_each(w: &mut PlowWorld) {
     );
 }
 
-fn check_naming(r: &Response, rest: &str) {
+const CAPABILITIES: &[&str] = &[
+    "run_proof",
+    "merge_at_head",
+    "approvals_enforced",
+    "label_history",
+    "thread_resolver",
+    "markup_sanitizer",
+    "tracker",
+    "delivery_auth",
+    "run_reference",
+    "run_artifact",
+];
+
+/// Checks what a refusal's "naming …" clause asks: a capability in `capability`; otherwise the
+/// text the scenario's arrangement put in `expect-named` (a rule, a hardening item's finding),
+/// in `details` or `message`; otherwise at least one entry in `details`.
+fn check_naming(r: &Response, rest: &str, expect: Option<&str>) {
     let Some(what) = rest.strip_prefix("naming ") else {
         return;
     };
-    let body = r.body.to_string();
     let token = what.trim_start_matches("the ").trim();
-    if token.chars().all(|c| c.is_ascii_lowercase() || c == '_') && !token.contains(' ') {
-        assert!(
-            body.contains(token),
-            "the refusal does not name {token}; {}",
+    if CAPABILITIES.contains(&token) {
+        assert_eq!(
+            r.field("/capability"),
+            Some(&json!(token)),
+            "the refusal does not name the capability {token}; {}",
             r.describe()
         );
-    } else {
-        let named = r
-            .body
-            .get("details")
-            .map(|d| d.as_array().map(|a| !a.is_empty()).unwrap_or(false))
-            .unwrap_or(false)
-            || r.body
-                .get("message")
-                .and_then(Value::as_str)
-                .map(|m| !m.is_empty())
-                .unwrap_or(false);
-        assert!(
-            named,
-            "the refusal names nothing ({what}); {}",
-            r.describe()
-        );
+        return;
     }
+    let text = format!(
+        "{} {}",
+        r.body
+            .get("details")
+            .map(|d| d.to_string())
+            .unwrap_or_default(),
+        r.body.get("message").and_then(Value::as_str).unwrap_or("")
+    );
+    if let Some(e) = expect {
+        assert!(
+            text.contains(e),
+            "the refusal does not name {e:?} ({what}); {}",
+            r.describe()
+        );
+        return;
+    }
+    let has_details = r
+        .body
+        .get("details")
+        .and_then(Value::as_array)
+        .map(|a| !a.is_empty())
+        .unwrap_or(false);
+    assert!(
+        has_details,
+        "the refusal names nothing in its details ({what}); {}",
+        r.describe()
+    );
 }
 
 #[then(regex = r"^plow answers (\d{3}) with the code (\w+)(?:, (.*))?$")]
 async fn answers_code(w: &mut PlowWorld, status: u16, code: String, rest: String) {
     let r = w.last().clone();
     r.assert_refused(status, &code);
-    check_naming(&r, &rest);
+    let expect = w.vars.get("expect-named").cloned();
+    check_naming(&r, &rest, expect.as_deref());
+}
+
+#[then(regex = r"^the core refuses it with the code (\w+)$")]
+async fn core_refuses_code(w: &mut PlowWorld, code: String) {
+    let status = match code.as_str() {
+        "identity_invalid" => 401,
+        "not_permitted" => 403,
+        "not_found" => 404,
+        "budget_exceeded" | "protected_path" | "no_progress" | "patch_refused" => 422,
+        _ => 409,
+    };
+    w.last().assert_refused(status, &code);
+}
+
+#[then(regex = r"^the inputs server answers (\d{3}) with the code (\w+)$")]
+async fn inputs_answers(w: &mut PlowWorld, status: u16, code: String) {
+    w.last().assert_refused(status, &code);
+}
+
+#[then("the inputs server refuses each call with the status and code its row names")]
+async fn inputs_refuses_each(w: &mut PlowWorld) {
+    refuses_each(w).await;
+}
+
+#[then("gives no input")]
+async fn gives_no_input(w: &mut PlowWorld) {
+    for c in &w.cases {
+        if let Some(r) = &c.response {
+            assert!(
+                r.field("/bundle").is_none() && r.field("/brief").is_none(),
+                "{}: inputs were given; {}",
+                c.name,
+                r.describe()
+            );
+        }
+    }
+}
+
+#[then("plow answers 200 with the outcome applied")]
+async fn outcome_applied(w: &mut PlowWorld) {
+    let r = w.last().clone();
+    r.assert_status(200);
+    assert_eq!(
+        r.field("/outcome"),
+        Some(&json!("applied")),
+        "{}",
+        r.describe()
+    );
 }
 
 #[then(regex = r"^the core answers (\d{3}) with the code (\w+)(?:, (.*))?$")]
@@ -247,6 +348,26 @@ async fn task_waits_kind(w: &mut PlowWorld, kind: String) {
 
 #[then("no attempt is recorded")]
 async fn no_attempt_recorded(w: &mut PlowWorld) {
+    if !w.cases.is_empty() {
+        for c in &w.cases {
+            if let Some(r) = &c.response {
+                assert!(
+                    !(200..300).contains(&r.status),
+                    "{}: answered {}; {}",
+                    c.name,
+                    r.status,
+                    r.describe()
+                );
+            }
+            assert_eq!(
+                c.registrations, 0,
+                "{}: an attempt was registered with the gateway",
+                c.name
+            );
+            assert_eq!(c.runs_started, 0, "{}: a run was started", c.name);
+        }
+        return;
+    }
     let before: usize = w
         .vars
         .get("attempts-before")
@@ -275,6 +396,21 @@ async fn no_attempt_recorded(w: &mut PlowWorld) {
             r.describe()
         );
     }
+}
+
+#[then(regex = r"^no attempt is recorded and no (?:CI )?run is started$")]
+async fn no_attempt_no_run(w: &mut PlowWorld) {
+    no_attempt_recorded(w).await;
+    let runs_before: usize = w
+        .vars
+        .get("runs-before")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    assert_eq!(
+        w.core_runs_started(),
+        runs_before,
+        "the core started a CI run"
+    );
 }
 
 #[then("nothing is pushed")]

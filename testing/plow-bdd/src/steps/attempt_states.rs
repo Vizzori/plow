@@ -4,7 +4,7 @@ use cucumber::{gherkin::Step, given, then, when};
 use serde_json::json;
 
 use crate::api::Caller;
-use crate::drive::{artifact, patch, report};
+use crate::drive::{artifact, report};
 use crate::family::ids;
 use crate::steps::common::rows;
 use crate::PlowWorld;
@@ -14,6 +14,13 @@ async fn preparing(w: &mut PlowWorld) {
     w.take_task().await;
     let attempt = w.start_attempt("code", &["1.1"]).await;
     w.claim_attempt_ticket(&attempt).await;
+    let r = w.get_attempt(&attempt).await;
+    assert_eq!(
+        r.field("/state"),
+        Some(&json!("preparing")),
+        "the arrangement needs a preparing attempt; {}",
+        r.describe()
+    );
 }
 
 #[when("its VM fetches its inputs with its attempt ticket")]
@@ -61,7 +68,7 @@ async fn ended_with_artifact(w: &mut PlowWorld) {
     w.finish_attempt_run(
         &run.id,
         &artifact(
-            Some(patch(&[("src/thing.rs", "pub fn x() {}")])),
+            Some(w.patch(&[("src/thing.rs", "pub fn x() {}")])),
             report("patch"),
         ),
     );
@@ -252,10 +259,13 @@ async fn probe_recorded(w: &mut PlowWorld) {
         "{}",
         r.describe()
     );
+    // The Attempt schema has no field for probes, so the record is the journal's.
+    let probe = w.var("probe");
+    let rows = w.journal_text().await;
     assert!(
-        r.body.to_string().contains("probe"),
-        "the attempt does not record the probe; {}",
-        r.describe()
+        rows.iter()
+            .any(|row| row.contains(&attempt) && row.contains(&probe)),
+        "no journal row records the probe {probe:?} with the attempt; rows: {rows:#?}"
     );
     let t = w.get_task().await;
     assert_eq!(
@@ -378,7 +388,7 @@ async fn get_attempt_cases(w: &mut PlowWorld, step: &Step) {
             "no attempt has that id" => (w.team_ci(json!({})), "no-such-attempt".to_string()),
             other => panic!("unmapped case: {other}"),
         };
-        let runs = w.core_runs_started();
+        let runs = w.mark();
         let r = w
             .call("GET", &format!("/v1/attempts/{id}"), None, caller)
             .await;

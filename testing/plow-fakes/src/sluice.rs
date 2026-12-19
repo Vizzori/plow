@@ -47,6 +47,8 @@ pub struct SluiceState {
     pub refuse_registrations: bool,
     /// Ticket requests are refused.
     pub refuse_tickets: bool,
+    /// sluice has not reported any attempt's spend as final yet.
+    pub spend_unknown: bool,
     /// What the trusted edge answers to the model patch check: the text of the model's reply,
     /// or `None` for an edge that does not answer.
     pub model_reply: Option<String>,
@@ -287,7 +289,13 @@ async fn spend(State(f): State<FakeSluice>, Path(id): Path<String>) -> Response 
             return err(StatusCode::SERVICE_UNAVAILABLE, "store_unavailable");
         }
         match s.attempts.get(&id) {
-            Some(a) => (StatusCode::OK, Json(spend_view(&id, a))).into_response(),
+            Some(a) => {
+                let mut v = spend_view(&id, a);
+                if s.spend_unknown {
+                    v["final"] = json!(false);
+                }
+                (StatusCode::OK, Json(v)).into_response()
+            }
             None => err(StatusCode::NOT_FOUND, "attempt_unknown"),
         }
     })
@@ -303,6 +311,8 @@ async fn revoke(State(f): State<FakeSluice>, Path(id): Path<String>) -> Response
             Some(a) => {
                 a.state = "revoked".into();
                 a.ticket_hash = None;
+                // Once the key can no longer spend and nothing is in flight, the spend is final.
+                a.final_spend = true;
                 StatusCode::NO_CONTENT.into_response()
             }
             None => err(StatusCode::NOT_FOUND, "attempt_unknown"),
