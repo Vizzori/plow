@@ -1,0 +1,22 @@
+[package]
+name = "plow-daemon"
+version = "0.0.0"
+description = "plow's optional daemon, part of the client: it holds no right, receives host webhooks through a platform adapter's event intake and calls the core's steps like any driver (PLOW-EVENTS, PLOW-ARCH-DRIVER). Phase 1: a stub."
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "plow-daemon"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+axum = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
+toml = "0.9"
+
+[lints]
+workspace = true

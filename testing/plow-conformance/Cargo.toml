@@ -1,0 +1,20 @@
+[package]
+name = "plow-conformance"
+version = "0.0.0"
+description = "The one conformance suite every platform adapter must pass (PLOW-ARCH-ADAPTER-CONFORMANCE), run here against the in-memory host."
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-trait = "0.1"
+plow-memhost = { path = "../plow-memhost" }
+plow-ports = { path = "../../core/plow-ports" }
+plow-protocol = { path = "../../core/plow-protocol" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+
+[lints]
+workspace = true

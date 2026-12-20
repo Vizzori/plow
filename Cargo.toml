@@ -1,0 +1,29 @@
+[workspace]
+resolver = "2"
+members = [
+    # The sealed core (decision 0003, amended by 0020). Every crate under core/ is a core crate.
+    "core/plow-protocol",
+    "core/plow-ports",
+    "core/plow-core",
+    # The client: no rights (the steps CLI comes in batch 6).
+    "client/plow-daemon",
+    # Test infrastructure. Nothing here ships in the core image.
+    "testing/plow-memhost",
+    "testing/plow-fakes",
+    "testing/plow-conformance",
+    "testing/plow-bdd",
+    # The quality gate's own tools.
+    "tools/sealed-core-check",
+]
+
+[workspace.package]
+edition = "2021"
+license = "MIT"
+publish = false
+rust-version = "1.85"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }

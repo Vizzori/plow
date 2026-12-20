@@ -1,0 +1,5 @@
+# The coverage threshold of the quality gate, over the core's crates (testing/ and tools/ excluded).
+# `enforce` is false while plow-core is the phase-1 stub; the pull request that lands the
+# implementation sets it to true, and from then on the coverage job fails below the threshold.
+enforce = false
+min_lines_percent = 80

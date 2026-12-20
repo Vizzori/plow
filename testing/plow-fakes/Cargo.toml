@@ -1,0 +1,19 @@
+[package]
+name = "plow-fakes"
+version = "0.0.0"
+description = "Controllable fakes of the services plow calls: sluice's admin API (FEAT-0's sluice openapi.yaml) and plumb's review service (FEAT-1's openapi.yaml). Test infrastructure."
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow = "1"
+axum = "0.8"
+plow-memhost = { path = "../plow-memhost" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "sync"] }
+
+[lints]
+workspace = true

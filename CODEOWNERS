@@ -1,0 +1,17 @@
+# The sealed core (decisions 0003 and 0020). A change to any path below needs the approval of a
+# core maintainer who did not write it; branch protection must require code owner review.
+# Replace the placeholder team with the core maintainers' team.
+/core/                               @Vizzori/plow-core-maintainers
+/CODEOWNERS                          @Vizzori/plow-core-maintainers
+/Cargo.toml                          @Vizzori/plow-core-maintainers
+/Cargo.lock                          @Vizzori/plow-core-maintainers
+/rust-toolchain.toml                 @Vizzori/plow-core-maintainers
+# rustup takes this older name before rust-toolchain.toml.
+/rust-toolchain                      @Vizzori/plow-core-maintainers
+# Cargo's configuration can patch a dependency or replace a registry.
+/.cargo/                             @Vizzori/plow-core-maintainers
+/sealed-core.toml                    @Vizzori/plow-core-maintainers
+/tools/sealed-core-check/            @Vizzori/plow-core-maintainers
+# The workflows, and the .github/CODEOWNERS that GitHub would read instead of this file.
+/.github/                            @Vizzori/plow-core-maintainers
+/coverage.toml                       @Vizzori/plow-core-maintainers
