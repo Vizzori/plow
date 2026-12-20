@@ -6,12 +6,20 @@
 # 501 not implemented, so most scenarios fail. testing/plow-bdd/expected-failures.txt names each
 # one, and the `integration` job is green only while exactly those fail. Nothing here skips,
 # disables or weakens a test to get green: the reports show every failure.
+#
+# Each action is pinned to the commit its release tag named, since a tag can be moved.
 name: quality-gate
 
+# A branch is checked through its pull request, a draft included; a push to it starts nothing more.
 on:
   pull_request:
   push:
-    branches: [main, "claude/**"]
+    branches: [main]
+
+# A new push to a pull request replaces the run of the one before; every commit of main keeps its own.
+concurrency:
+  group: quality-gate-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -23,24 +31,27 @@ env:
 jobs:
   fmt:
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - run: rustup show active-toolchain
       - run: cargo fmt --all --check
 
   clippy:
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
   unit:
     name: unit tests
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # Every test but the black-box integration suite: unit tests of the core's crates, the
       # sealed-core check's tests and the port conformance suite against the in-memory host.
       - run: cargo test --workspace --exclude plow-bdd --locked
@@ -49,9 +60,10 @@ jobs:
   sealed-core:
     name: sealed core dependency check
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # A core crate depends only on core crates, plumb's crates and external crates pinned in
       # Cargo.lock. Branch protection must require this job (decision 0003).
       - run: cargo run --locked -p sealed-core-check -- --config sealed-core.toml
@@ -59,6 +71,7 @@ jobs:
   integration:
     name: integration suite
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     services:
       postgres:
         image: postgres:16-alpine
@@ -71,8 +84,8 @@ jobs:
     env:
       PLOW_TEST_DATABASE_URL: postgres://postgres:plow@127.0.0.1:5432/postgres
     steps:
-      - uses: actions/checkout@v4
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo build --locked -p plow-core -p plow-daemon -p sealed-core-check
       - run: cargo test --locked -p plow-bdd --test integration
       # The list of expected failures and the generated features change only in a commit that a
@@ -82,7 +95,7 @@ jobs:
         run: git diff --exit-code -- testing/plow-bdd
       - name: Upload the JUnit and Cucumber JSON reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: integration-report
           path: testing/plow-bdd/reports/
@@ -91,6 +104,7 @@ jobs:
   coverage:
     name: coverage of the core
     runs-on: ubuntu-24.04
+    timeout-minutes: 40
     needs: [unit]
     services:
       postgres:
@@ -104,13 +118,16 @@ jobs:
     env:
       PLOW_TEST_DATABASE_URL: postgres://postgres:plow@127.0.0.1:5432/postgres
     steps:
-      - uses: actions/checkout@v4
-      - uses: Swatinem/rust-cache@v2
-      - uses: taiki-e/install-action@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
         with:
           tool: cargo-llvm-cov
-      # The core binary is built instrumented, and the integration suite drives it, so the
-      # coverage counts what the black-box tests exercise as well as the unit tests.
+      # The core binary is built instrumented, but the coverage does not count what the black-box
+      # tests exercise in `plow-core serve`: the harness stops that process with SIGKILL, and a
+      # killed process writes no profile. What counts is the unit tests and the runs that exit by
+      # themselves, such as `migrate`. Before coverage.toml says `enforce = true`, the core has to
+      # stop cleanly on a signal, and the harness has to send it.
       - name: Measure
         run: |
           source <(cargo llvm-cov show-env --sh)
@@ -131,7 +148,7 @@ jobs:
           if [ "$enforce" = "true" ]; then
             python3 -c "import sys; sys.exit(0 if float('$pct') >= float('$min') else 1)"
           fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: coverage
