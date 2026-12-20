@@ -353,12 +353,24 @@ impl CodeHostPort for MemHost {
     }
 
     async fn push(&self, request: &PushRequest) -> PortResult<Sha> {
-        self.record(
-            "code_host",
-            "push",
-            serde_json::to_value(request).unwrap_or_default(),
-        );
         let id = mine(&request.repository)?.to_string();
+        let args = serde_json::to_value(request).unwrap_or_default();
+        // The port pushes no agent branch whose runs the repository's CI would show a machine
+        // token, and what the adapter cannot tell counts as shown (PLOW-PORT-CODE-HOST). The
+        // refusal has its own name in the log: nothing was pushed.
+        let exposed = self.with(|s| {
+            s.repos
+                .get(&id)
+                .is_some_and(|r| r.machine_token_exposed != Some(false))
+        });
+        if exposed {
+            self.record("code_host", "pushRefused", args);
+            return Err(PortError::Refused(format!(
+                "the CI of {id} would expose a machine token to a run of {}, or cannot tell",
+                request.branch
+            )));
+        }
+        self.record("code_host", "push", args);
         self.with(|s| {
             if s.outage.code_host {
                 return Err(down("push"));
@@ -1118,7 +1130,41 @@ impl MemHost {
 
 #[cfg(test)]
 mod tests {
-    use super::active_markup;
+    use super::{active_markup, CodeHostPort, PortError, PushRequest};
+    use crate::{MemHost, Recorder};
+
+    #[tokio::test]
+    async fn a_push_that_would_expose_a_machine_token_is_refused() {
+        let patch = "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1 +1 @@\n-a\n+b\n";
+        for (exposed, pushes) in [(None, 0), (Some(true), 0), (Some(false), 1)] {
+            let host = MemHost::new(Recorder::default());
+            host.with(|s| {
+                s.repo("repo", &[], "c0");
+                s.commit("repo", "main", "c1", &[("a.rs", "a\n")]);
+                if let Some(r) = s.repos.get_mut("repo") {
+                    r.machine_token_exposed = exposed;
+                }
+            });
+            let push = host
+                .push(&PushRequest {
+                    repository: MemHost::r("repo"),
+                    branch: "plow/t1".into(),
+                    base: "c1".into(),
+                    patch: patch.into(),
+                    message: "m".into(),
+                    force: false,
+                })
+                .await;
+            assert_eq!(push.is_ok(), pushes == 1, "{exposed:?}: {push:?}");
+            assert!(
+                push.is_ok() || matches!(push, Err(PortError::Refused(_))),
+                "{push:?}"
+            );
+            assert_eq!(host.recorder.count("push"), pushes, "{exposed:?}");
+            let moved = host.with(|s| s.repos["repo"].branches.contains_key("plow/t1"));
+            assert_eq!(moved, pushes == 1, "{exposed:?}");
+        }
+    }
 
     #[test]
     fn raw_agent_text_is_active() {
