@@ -3,8 +3,9 @@
 # report, and a coverage threshold over the core.
 #
 # Phase 1 (tests before implementation): the core is a stub that answers every operation with
-# 501 not implemented, so the `integration` job is expected to be red until the implementation
-# lands. Nothing here skips, disables or weakens a test to get green.
+# 501 not implemented, so most scenarios fail. testing/plow-bdd/expected-failures.txt names each
+# one, and the `integration` job is green only while exactly those fail. Nothing here skips,
+# disables or weakens a test to get green: the reports show every failure.
 name: quality-gate
 
 on:
@@ -43,6 +44,7 @@ jobs:
       # Every test but the black-box integration suite: unit tests of the core's crates, the
       # sealed-core check's tests and the port conformance suite against the in-memory host.
       - run: cargo test --workspace --exclude plow-bdd --locked
+      - run: cargo test --locked -p plow-bdd --lib
 
   sealed-core:
     name: sealed core dependency check
@@ -55,7 +57,7 @@ jobs:
       - run: cargo run --locked -p sealed-core-check -- --config sealed-core.toml
 
   integration:
-    name: integration suite (expected red in phase 1)
+    name: integration suite
     runs-on: ubuntu-24.04
     services:
       postgres:
@@ -73,6 +75,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --locked -p plow-core -p plow-daemon -p sealed-core-check
       - run: cargo test --locked -p plow-bdd --test integration
+      # The list of expected failures and the generated features change only in a commit that a
+      # person reviews, never by a run that then judges itself against them.
+      - name: The run changed nothing it is judged by
+        if: always()
+        run: git diff --exit-code -- testing/plow-bdd
       - name: Upload the JUnit and Cucumber JSON reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -109,8 +116,8 @@ jobs:
           source <(cargo llvm-cov show-env --sh)
           cargo llvm-cov clean --workspace
           cargo build --locked -p plow-core -p plow-daemon -p sealed-core-check
-          cargo test --locked --workspace --exclude plow-bdd || true
-          cargo test --locked -p plow-bdd --test integration || true
+          cargo test --locked --workspace --exclude plow-bdd
+          cargo test --locked -p plow-bdd --test integration
           cargo llvm-cov report --lcov --output-path lcov.info \
             --ignore-filename-regex '(testing|tools)/'
           cargo llvm-cov report --summary-only --ignore-filename-regex '(testing|tools)/' | tee coverage.txt

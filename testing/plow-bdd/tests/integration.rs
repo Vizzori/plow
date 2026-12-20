@@ -7,14 +7,19 @@
 //! PLOW_SCENARIO="journal" cargo test -p plow-bdd --test integration
 //! ```
 //!
-//! A scenario with a step no definition matches fails: nothing is skipped quietly.
+//! A scenario with a step no definition matches fails: nothing is skipped quietly. The run exits
+//! 0 only when the scenarios that fail are exactly those `expected-failures.txt` lists, each for
+//! the reason it names; the reports still show every failure.
 //! Reports: JUnit XML at `testing/plow-bdd/reports/junit.xml` and Cucumber JSON at
 //! `testing/plow-bdd/reports/cucumber.json`, for CI and for `loam verify --results`.
 
 use cucumber::{writer, writer::Stats as _, World as _, WriterExt as _};
-use plow_bdd::PlowWorld;
+use plow_bdd::{expected, PlowWorld};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
+use std::io::Write as _;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 
 /// The requirements of each batch, as docs/testing/scenario-map.md orders them.
 const BATCHES: &[(u8, &[&str])] = &[
@@ -129,8 +134,28 @@ async fn main() {
         (n, reqs)
     });
 
+    let list =
+        std::fs::read_to_string(root.join("expected-failures.txt")).expect("expected-failures.txt");
+    let listed = expected::parse(&list).unwrap_or_else(|e| panic!("expected-failures.txt: {e}"));
+    let key = |feature: &cucumber::gherkin::Feature, sc: &cucumber::gherkin::Scenario| {
+        (
+            requirement_id(feature.description.as_deref()).unwrap_or_default(),
+            sc.name.clone(),
+        )
+    };
+    let known = Arc::new(Mutex::new(BTreeSet::new()));
+    let selected = Arc::new(Mutex::new(BTreeSet::new()));
+    let outcomes = Arc::new(Mutex::new(BTreeMap::new()));
+    let (k, s, o) = (known.clone(), selected.clone(), outcomes.clone());
+
     let result = PlowWorld::cucumber()
         .max_concurrent_scenarios(4)
+        .after(move |feature, _, sc, finished, _| {
+            o.lock()
+                .expect("outcomes")
+                .insert(key(feature, sc), expected::classify(finished));
+            Box::pin(async {})
+        })
         .with_writer(
             writer::Basic::stdout()
                 .summarized()
@@ -153,11 +178,49 @@ async fn main() {
                         .unwrap_or(false),
                 },
             };
-            by_name && by_batch
+            let run = by_name && by_batch;
+            k.lock().expect("known").insert(key(feature, sc));
+            if run {
+                s.lock().expect("selected").insert(key(feature, sc));
+            }
+            run
         })
         .await;
     plow_bdd::postgres::stop();
-    if result.execution_has_failed() || result.parsing_errors() > 0 {
+    let (known, selected, outcomes) = (
+        known.lock().expect("known"),
+        selected.lock().expect("selected"),
+        outcomes.lock().expect("outcomes"),
+    );
+    let differences = expected::differences(&listed, &known, &selected, &outcomes);
+    let passed = outcomes
+        .values()
+        .filter(|o| **o == expected::Outcome::Passed)
+        .count();
+    let mut summary = format!(
+        "{passed} of {} scenarios pass; {} fail as expected-failures.txt says; {} differences\n",
+        selected.len(),
+        expected::as_listed(&listed, &outcomes),
+        differences.len()
+    );
+    for d in &differences {
+        summary.push_str(&format!("- {d}\n"));
+    }
+    println!("{summary}");
+    if let Ok(path) = std::env::var("GITHUB_STEP_SUMMARY") {
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(path)
+        {
+            let _ = f.write_all(summary.as_bytes());
+        }
+    }
+    if selected.is_empty()
+        || !differences.is_empty()
+        || result.parsing_errors() > 0
+        || result.hook_errors() > 0
+    {
         std::process::exit(1);
     }
 }

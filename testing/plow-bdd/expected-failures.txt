@@ -1,0 +1,237 @@
+# The scenarios that fail against the core as it stands, checked in both directions: a failure
+# not listed here and a listed scenario that passes both turn the suite red. A change that makes
+# a scenario pass deletes its line; a change that adds a line says why in its pull request.
+#
+# <reason><TAB><Requirement-ID><TAB><scenario>
+#   red       an assertion about the core's behaviour fails
+#   blocked   the scenario says BLOCKED: something it needs is not designed yet
+#   no-steps  a step has no definition yet
+red	PLOW-APPLY	A verified patch opens a draft pull request
+red	PLOW-APPLY	Applying the same verdict twice
+red	PLOW-APPLY	Calls that the apply step refuses
+red	PLOW-APPLY	The agent's text is cleaned
+red	PLOW-ARCH-ADAPTER-CONFORMANCE	A command in agent text runs nothing
+no-steps	PLOW-ARCH-ADAPTER-CONFORMANCE	A command in an issue the bot-applier opens runs nothing
+red	PLOW-ARCH-ADAPTER-CONFORMANCE	A profile that takes an id from a path is not loaded
+red	PLOW-ARCH-ADAPTER-CONFORMANCE	An adapter without a markup list writes no agent text
+red	PLOW-ARCH-ADAPTER-CONFORMANCE	The core runs with no vendor
+red	PLOW-ARCH-DRIVER	A CI definition edit cannot lift a stage limit
+no-steps	PLOW-ARCH-DRIVER	A step run applies with and without the daemon
+red	PLOW-ARCH-DRIVER	A team CI that drops validate cannot push
+red	PLOW-ARCH-DRIVER	A team without the daemon still catches up
+red	PLOW-ARCH-DRIVER	A team's CI cannot apply by itself
+red	PLOW-ARCH-DRIVER	A team's CI cannot change the job that reports on its own code
+red	PLOW-ARCH-DRIVER	The launcher identity cannot write to a target repository
+no-steps	PLOW-ARCH-DRIVER	The same task with and without the daemon
+no-steps	PLOW-ARCH-GATE	A query error is a fail
+no-steps	PLOW-ARCH-GATE	An unreachable metrics backend is a fail
+no-steps	PLOW-ARCH-GATEWAY-ADAPTER	A team's limits come from the config
+no-steps	PLOW-ARCH-GATEWAY-ADAPTER	A ticket shown past the attempt edge buys no key
+no-steps	PLOW-ARCH-GATEWAY-ADAPTER	Both gateway adapters pass the same contract tests
+no-steps	PLOW-ARCH-GATEWAY-ADAPTER	Stopping a task revokes its key
+red	PLOW-ARCH-JOURNAL	A rewritten row breaks the chain outside the host
+red	PLOW-ARCH-JOURNAL	A step the journal cannot record fails
+red	PLOW-ARCH-JOURNAL	The core cannot rewrite the journal
+no-steps	PLOW-ARCH-NO-APPROVAL	A developer approves and merges
+no-steps	PLOW-ARCH-NO-APPROVAL	A host that does not enforce approvals is not the outer switch
+no-steps	PLOW-ARCH-NO-APPROVAL	The requesters are named
+no-steps	PLOW-ARCH-NO-APPROVAL	plow has no way to approve
+no-steps	PLOW-ARCH-NO-KEY-IN-VM	A model request leaves the VM without a key
+no-steps	PLOW-ARCH-NO-KEY-IN-VM	A probe stops a code attempt
+no-steps	PLOW-ARCH-NO-KEY-IN-VM	A runner that must reach the CI stays outside the VM
+no-steps	PLOW-ARCH-NO-KEY-IN-VM	Only the attempt edge is reachable in the agent phase
+no-steps	PLOW-ARCH-NO-KEY-IN-VM	The agent finds no key in the VM
+no-steps	PLOW-ARCH-NO-KEY-IN-VM	The ticket is exchanged before a dependency is installed
+no-steps	PLOW-ARCH-PLUMB-INTEGRATOR	An edited comment does not change the verdict
+no-steps	PLOW-ARCH-PLUMB-INTEGRATOR	The library is the pinned version
+red	PLOW-ARCH-PROTECTED-PATHS	A lock file change is refused
+red	PLOW-ARCH-PROTECTED-PATHS	Another CI's definition is protected
+blocked	PLOW-ARCH-PROTECTED-PATHS	The adapter's folder is protected
+red	PLOW-ARCH-PROTECTED-PATHS	The core's checkbox change passes
+red	PLOW-ARCH-READ-FROM-BASE	A renamed namespace keeps its bounds
+red	PLOW-ARCH-READ-FROM-BASE	A review attempt gets the files that judge it at the base SHA
+red	PLOW-ARCH-READ-FROM-BASE	A tightened bound applies to a task in flight
+blocked	PLOW-ARCH-READ-FROM-BASE	Output of an unpinned spec tool version is refused
+blocked	PLOW-ARCH-READ-FROM-BASE	The attempt branch cannot change the spec it is judged by
+blocked	PLOW-ARCH-READ-FROM-BASE	loam runs without network or rights
+no-steps	PLOW-ARCH-RECONCILE	A merge with a missed webhook is still reconciled
+no-steps	PLOW-ARCH-RECONCILE	A revert pull request waits for a person
+no-steps	PLOW-ARCH-RECONCILE	A thread resolved by the requester is a mismatch
+red	PLOW-ARCH-SEALED-CORE	A call made by hand gets the same checks as the CLI
+no-steps	PLOW-ARCH-SEALED-CORE	A core image outside the version set is not admitted
+blocked	PLOW-ARCH-SINGLE-WRITER	A bot token outlives no write
+red	PLOW-ARCH-SINGLE-WRITER	An unclear push is checked, not repeated
+blocked	PLOW-ARCH-SINGLE-WRITER	Only the bot-applier asks for bot tokens
+red	PLOW-ARCH-VERDICT-BEFORE-PUSH	A gateway outage refuses the patch
+red	PLOW-ARCH-VERDICT-BEFORE-PUSH	A patch changed after signing is not pushed
+blocked	PLOW-ARCH-VERDICT-BEFORE-PUSH	The signing key never leaves the signer
+no-steps	PLOW-ARCH-VERSION-SET	A failing contract test blocks the tag
+no-steps	PLOW-ARCH-VERSION-SET	A green run tags the version set
+red	PLOW-ATTEMPT	A bot's comment does not reach the brief
+red	PLOW-ATTEMPT	A code attempt starts at the base SHA
+red	PLOW-ATTEMPT	A retried CI job gets the same attempt
+red	PLOW-ATTEMPT	A round that fixes CI gets the failed logs and no secrets
+red	PLOW-ATTEMPT	Calls for inputs that the inputs server refuses
+red	PLOW-ATTEMPT	Calls that the attempt step refuses
+red	PLOW-ATTEMPT	The inputs are given in the preparation phase
+red	PLOW-ATTEMPT	The inputs are given only once
+no-steps	PLOW-ATTEMPT	The ticket is exchanged before the first dependency is installed
+red	PLOW-ATTEMPT-STATES	A driver learns that the attempt ended
+red	PLOW-ATTEMPT-STATES	A failure the CI gives no reason for is not an infrastructure failure
+red	PLOW-ATTEMPT-STATES	A probe stops a code attempt at once
+red	PLOW-ATTEMPT-STATES	A review attempt is not stopped by a probe
+red	PLOW-ATTEMPT-STATES	Cannot do is an end
+red	PLOW-ATTEMPT-STATES	One retry after an infrastructure failure needs no person
+red	PLOW-ATTEMPT-STATES	Reads that plow refuses
+red	PLOW-ATTEMPT-STATES	The inputs handover makes the attempt running
+red	PLOW-BUDGETS	A gateway that does not answer starts nothing
+red	PLOW-BUDGETS	A spent task budget stops the task
+red	PLOW-BUDGETS	An unknown spend stops new attempts
+red	PLOW-BUDGETS	Every attempt is registered with its key budget before it runs
+red	PLOW-BUDGETS	No reservation, no attempt
+red	PLOW-BUDGETS	The attempt key gets the smaller budget
+red	PLOW-BUDGETS	The daily ceiling counts what is not yet charged
+red	PLOW-BUDGETS	The key stops when the job ends
+blocked	PLOW-BUDGETS	The team is alerted at a threshold of its monthly budget
+red	PLOW-BUDGETS	Two attempts at once cannot pass the ceiling together
+red	PLOW-CAPABILITIES	A marker whose setter cannot be named is ignored
+red	PLOW-CAPABILITIES	A marker without a named setter is ignored whatever the manifest says
+red	PLOW-CAPABILITIES	Approvals the host does not enforce keep plow from merging
+red	PLOW-CAPABILITIES	plow merge stays off on a CI whose run proof is read back
+red	PLOW-CI-CALLERS	A tag named like the protected branch is not that branch
+red	PLOW-CI-CALLERS	A team's CI cannot report a verify result
+red	PLOW-CI-CALLERS	A team's CI starts a task and an attempt with its own token
+red	PLOW-CI-CALLERS	A token without a required field is refused
+no-steps	PLOW-CLI-COMMANDS	A CI with no job retry gets no guessed key
+no-steps	PLOW-CLI-COMMANDS	A claim leaves no ticket in the log
+no-steps	PLOW-CLI-COMMANDS	A step prints its result and exits as done
+no-steps	PLOW-CLI-COMMANDS	A token is never an argument
+no-steps	PLOW-CLI-COMMANDS	An unreachable core has its own code
+no-steps	PLOW-CLI-COMMANDS	Waiting for an attempt to end
+no-steps	PLOW-COMMANDS	A budget raise lets a stopped task go on
+no-steps	PLOW-COMMANDS	A command works without the daemon
+no-steps	PLOW-COMMANDS	A person answers a task that has no pull request
+no-steps	PLOW-COMMANDS	A probe is not released by the team
+no-steps	PLOW-COMMANDS	Another person with write permission skips the review
+no-steps	PLOW-COMMANDS	Commands that plow refuses
+no-steps	PLOW-COMMANDS	Only someone with write permission who did not request the task drops a finding
+no-steps	PLOW-COMMANDS	The requester cannot skip the review of their own task
+red	PLOW-CONFIG-EXPLAIN	A looser team value loses to the company bound
+red	PLOW-CONFIG-EXPLAIN	A waiver shows with its expiry
+red	PLOW-CONFIG-EXPLAIN	Each value names its layer
+red	PLOW-CONFIG-EXPLAIN	Explanations that plow refuses
+no-steps	PLOW-EVENT-INTAKE	A delivery from a webhook without a secret is refused
+no-steps	PLOW-EVENT-INTAKE	A host whose deliveries cannot be authenticated is swept
+no-steps	PLOW-EVENT-INTAKE	A payload's merged head is not evidence
+no-steps	PLOW-EVENTS	A bad signature is refused
+no-steps	PLOW-EVENTS	A delivery repeated by the host is handled once
+no-steps	PLOW-EVENTS	A signed merge event is handled
+no-steps	PLOW-EVENTS	The bot's own push starts nothing
+no-steps	PLOW-GATE	A CI that signs no token reports a failed gate through a machine identity
+no-steps	PLOW-GATE	A deploy from a protected tag reports its gate
+no-steps	PLOW-GATE	A failed gate opens the wait on a task that was done
+no-steps	PLOW-GATE	A missing metric is a fail
+no-steps	PLOW-GATE	A pass with an empty query is recorded as a fail
+no-steps	PLOW-GATE	Every metric within its threshold passes
+red	PLOW-GATE	Gate results that plow refuses
+red	PLOW-INTAKE	An issue becomes a task pinned to its base SHA
+red	PLOW-INTAKE	An issue edited after approval needs a new approval
+red	PLOW-INTAKE	Calls that intake refuses
+red	PLOW-INTAKE	The person who started the CI run by hand asked for a file-based task
+red	PLOW-INTAKE	The same intake twice gives one task
+no-steps	PLOW-MERGE	Merge by plow is off by default
+no-steps	PLOW-MERGE	Merges that plow refuses
+no-steps	PLOW-MERGE	Shadow mode only records the decision
+no-steps	PLOW-MERGE	The person who brought the code cannot approve its merge
+no-steps	PLOW-MERGE	plow merges with the verdict's commit
+red	PLOW-NO-PROGRESS	A different patch is progress
+red	PLOW-NO-PROGRESS	A stage that used its limit stops the task
+red	PLOW-NO-PROGRESS	A third round that fixes CI is refused
+red	PLOW-NO-PROGRESS	The same patch twice stops the task
+red	PLOW-PORT-CI	A failed hardening check starts no attempt
+red	PLOW-PORT-CI	An attempts repository that stops passing the hardening check loses its open attempts
+red	PLOW-PORT-CI	Logs of a failed run reach a fix round without secrets
+red	PLOW-PORT-CODE-HOST	A bot's approval that counts only on other people's pull requests stops no task
+red	PLOW-PORT-CODE-HOST	A head that moved is not merged
+red	PLOW-PORT-CODE-HOST	A posture that forbids the push still calls a person
+red	PLOW-PORT-CODE-HOST	A protected branch that still takes direct pushes is not protected
+red	PLOW-PORT-CODE-HOST	An account the host reports as a bot is a bot, whatever its name
+red	PLOW-PORT-CODE-HOST	Write permission held through a namespace counts
+red	PLOW-PORT-TRACKER	A mismatch without a tracker goes into the pull request
+red	PLOW-PORT-TRACKER	A start signal from an actor the code host does not know is refused
+red	PLOW-PORT-TRACKER	No tracker turns the issue source off
+red	PLOW-PORTS	A code host that does not answer refuses the step
+red	PLOW-PORTS	An unknown permission counts as none
+red	PLOW-PROVIDE	A person brings the plan
+red	PLOW-PROVIDE	A person corrects code that failed verify
+red	PLOW-PROVIDE	A person's code goes through the same checks
+red	PLOW-PROVIDE	Artifacts that plow refuses
+red	PLOW-PROVIDE	Provenance written in the content is ignored
+no-steps	PLOW-RECONCILE	A merge that matches the record
+no-steps	PLOW-RECONCILE	A merge with a commit outside the record
+no-steps	PLOW-RECONCILE	A person's fix after verify is no mismatch
+no-steps	PLOW-RECONCILE	A person's merge of a head that did not pass verify is a mismatch
+no-steps	PLOW-RECONCILE	A person's own pull request merged before verify is a mismatch
+no-steps	PLOW-RECONCILE	A review mismatch calls a person and reverts nothing
+no-steps	PLOW-RECONCILE	Reconciliations that plow refuses
+no-steps	PLOW-RECONCILE	The requester approved their own task
+no-steps	PLOW-RECONCILE	The requester merged their own task with no approval
+no-steps	PLOW-RECONCILE	The same merge reconciled twice
+no-steps	PLOW-REVIEW	A deep review runs as a review attempt at the head SHA
+no-steps	PLOW-REVIEW	A deep review without money waits for a person
+no-steps	PLOW-REVIEW	A status check is not plumb's verdict
+no-steps	PLOW-REVIEW	A third deep review needs someone with write permission who did not request the task
+no-steps	PLOW-REVIEW	Calls that the review step refuses
+no-steps	PLOW-REVIEW	No verdict in time raises the level
+no-steps	PLOW-REVIEW	The uncertain flag raises the level
+no-steps	PLOW-REVIEW	plumb's verdict is recorded
+red	PLOW-RUN-PROOF	A CI that signs its tokens takes no key instead
+red	PLOW-RUN-PROOF	A key the patch's code publishes proves nothing
+red	PLOW-RUN-PROOF	A re-run proves nothing
+red	PLOW-RUN-PROOF	A run at another commit gets nothing
+red	PLOW-RUN-PROOF	A run somebody started by hand is never taken for the core's
+red	PLOW-RUN-PROOF	A run with a signed token claims its step ticket
+red	PLOW-RUN-PROOF	A run with no signed token proves itself with a key
+red	PLOW-RUN-PROOF	Claims that plow refuses
+red	PLOW-STEP-RUNS	A run started by a job's own credential is no step run
+red	PLOW-STEP-RUNS	A step run that ended without its step is replaced on the next request
+red	PLOW-STEP-RUNS	A step ticket for one step does not open another
+red	PLOW-STEP-RUNS	A step ticket presented from another run is refused
+red	PLOW-STEP-RUNS	A team's CI cannot call a privileged step itself
+red	PLOW-STEP-RUNS	Step runs that plow refuses to start
+red	PLOW-STEP-RUNS	The team's CI asks, and the core starts the run
+no-steps	PLOW-STEPS-CLI	A budget refusal exits as waiting for a person
+no-steps	PLOW-STEPS-CLI	A repeated step changes nothing
+no-steps	PLOW-STEPS-CLI	A skipped step is refused
+no-steps	PLOW-SWEEP	A code host outage defers an item
+no-steps	PLOW-SWEEP	A merge the webhook missed is reconciled
+no-steps	PLOW-SWEEP	A second sweep handles nothing twice
+no-steps	PLOW-SWEEP	A sweep asks for the verify run nobody asked for
+no-steps	PLOW-SWEEP	A sweep records a verify run that ended
+no-steps	PLOW-SWEEP	A webhook that the host turned off is reported
+no-steps	PLOW-SWEEP	Sweeps that plow refuses
+no-steps	PLOW-SWEEP	Units that vanished without a merge call a person
+red	PLOW-TASK-STATES	A driver reads why a task waits
+red	PLOW-TASK-STATES	A merge that matches makes the task done
+red	PLOW-TASK-STATES	A person's answer reopens the task
+red	PLOW-TASK-STATES	A stopped task stays stopped
+red	PLOW-TASK-STATES	Reads that plow refuses
+red	PLOW-VALIDATE	A clean patch gets a signed verdict
+red	PLOW-VALIDATE	A patch that touches CI config is refused
+red	PLOW-VALIDATE	An ignore file in the patch does not hide a secret
+red	PLOW-VALIDATE	Calls that the validate step refuses
+red	PLOW-VALIDATE	No model verdict is not a pass
+red	PLOW-VERIFY	A failing verify run keeps the unit open
+red	PLOW-VERIFY	A passing verify run is recorded
+red	PLOW-VERIFY	A person records the verification where nothing can run
+red	PLOW-VERIFY	No runnable tests calls a person
+no-steps	PLOW-VERIFY	The patch's code can report nothing and reach nothing
+red	PLOW-VERIFY	The verify run gets the code it tests from the core
+red	PLOW-VERIFY	Verify inputs that plow refuses
+red	PLOW-VERIFY	Verify results that plow refuses
+red	PLOW-VERIFY	Verify runs whose result plow does not record
+no-steps	PLOW-WAITING	A blocked attempt calls the requester
+no-steps	PLOW-WAITING	A sandbox permission is never granted by a comment
+no-steps	PLOW-WAITING	Nobody answers
+no-steps	PLOW-WAITING	The answer goes into the next brief
+no-steps	PLOW-WAITING	The deadline stops a task that still waits

@@ -89,8 +89,39 @@ and `migrate` applies nothing. Every integration scenario therefore fails on an 
 behaviour: an expected status and code that did not come, a journal with no rows, an export
 that did not appear, a machine token the core did not issue. A failure that is a build, setup
 or connection error is a bug of the harness. The conformance suite and the sealed-core check's
-own tests pass: they test the suite and the check, against the in-memory host and synthetic
-metadata, not plow's core.
+own tests pass: they test the suite and the check, not plow's core.
+
+`testing/plow-bdd/expected-failures.txt` names every scenario that fails today, by its
+Requirement-ID and name, each with the reason it fails for:
+
+- `red`: an assertion about the core's behaviour fails;
+- `blocked`: the scenario says `BLOCKED:`, since something it needs is not designed yet;
+- `no-steps`: a step has no definition yet.
+
+Every scenario runs, and the reports and the log show every failure as a failure. The list decides
+only the run's exit code: 0 when the scenarios that fail are exactly the listed ones, each for its
+listed reason. The run is red when:
+
+- a scenario that is not listed fails;
+- a listed scenario passes, fails for another reason, or is in no feature file any more;
+- a selected scenario never finishes, or the filter selects none;
+- the harness breaks: no database, no core binary, a core that does not start or answer. That is
+  never an expected failure, whatever the list says.
+
+It does not notice a `red` scenario that starts to fail on another assertion.
+
+The list is edited by hand, in the pull request that changes an outcome, and nothing writes it: the
+run prints what differs, and the `integration` job fails if the run changed the list or any other
+file of the suite. There are three reasons to edit it:
+
+- **A scenario passes now.** Delete its line. The pull request that implements a behaviour does
+  this, and the deleted lines show what it made work.
+- **A scenario fails for another reason**, for example `no-steps` becomes `red` when its steps are
+  written. Change the reason.
+- **A new scenario fails**, for example after the Gherkin is regenerated. Add its line.
+
+A line added for a scenario that passed before hides a regression: the pull request says why the
+scenario has to fail, or the line does not go in.
 
 ## loam
 
@@ -315,6 +346,7 @@ cargo test -p plow-bdd --test integration          # docker must run, or set PLO
 PLOW_BATCH=1 cargo test -p plow-bdd --test integration   # one batch of scenario-map.md
 PLOW_SCENARIO="journal" cargo test -p plow-bdd --test integration   # scenarios whose name contains it
 cargo test --workspace --exclude plow-bdd          # unit tests, conformance suite
+cargo test -p plow-bdd --lib                       # the suite's own unit tests
 cargo run -p sealed-core-check                     # the sealed-core dependency check
 ```
 
