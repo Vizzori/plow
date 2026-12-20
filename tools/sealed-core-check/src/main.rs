@@ -1,7 +1,8 @@
 //! `cargo run -p sealed-core-check -- [--config sealed-core.toml]`
 //!
-//! Runs `cargo metadata --locked`, so that a dependency not pinned in Cargo.lock fails too, and
-//! checks the core's dependencies. Exits 1 and names each violation.
+//! Runs `cargo metadata --locked --all-features`, so that a dependency not pinned in Cargo.lock
+//! fails too and one behind a feature is resolved, and checks the core's dependencies. Exits 1 and
+//! names each violation.
 
 use anyhow::{Context, Result};
 use std::process::Command;
@@ -18,7 +19,13 @@ fn main() -> Result<()> {
     )?;
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
     let out = Command::new(cargo)
-        .args(["metadata", "--format-version", "1", "--locked"])
+        .args([
+            "metadata",
+            "--format-version",
+            "1",
+            "--locked",
+            "--all-features",
+        ])
         .output()
         .context("running cargo metadata")?;
     if !out.status.success() {
@@ -26,7 +33,7 @@ fn main() -> Result<()> {
         anyhow::bail!("cargo metadata --locked failed: Cargo.lock is missing or not up to date");
     }
     let metadata: serde_json::Value = serde_json::from_slice(&out.stdout)?;
-    let violations = sealed_core_check::check(&metadata, &config);
+    let violations = sealed_core_check::check(&metadata, &config)?;
     if violations.is_empty() {
         println!("sealed core: every core crate depends only on core crates, plumb's crates and pinned external crates");
         return Ok(());

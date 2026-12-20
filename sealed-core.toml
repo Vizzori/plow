@@ -1,7 +1,7 @@
 # The dependency-check config of the sealed core (decisions 0003 and 0020).
 # CODEOWNERS covers this file: a change to it changes what the core may depend on.
 
-# Every workspace crate under this directory is a core crate.
+# Every crate under this directory is a core crate, one the workspace excludes included.
 core_dir = "core"
 
 # plumb's crates, which a core crate may depend on at the version the version set pins.
