@@ -337,6 +337,13 @@ a row in the scenario map.
 30. **What a patch digest is a digest of.** "The SHA-256 digest of the patch": the suite takes
     the patch's bytes as the attempt's artifact holds them, and accepts the hex with or without a
     `sha256:` prefix.
+31. **What plow sends sluice about a team.** An attempt can be registered only for a team sluice
+    holds, and `putTeam` requires the team's `models`, `limits` and `providerKeyRef` beside its
+    budget. `plow/config v0` carries the budget only, and no requirement says where the other three
+    come from, or which step of plow sends the team and when. The fake sluice refuses a
+    registration for a team it was not given, so a core that never calls `putTeam` fails; it takes
+    a team without the three fields, which the real sluice refuses. No step definition checks what
+    `putTeam` sends.
 
 ## How to run
 
