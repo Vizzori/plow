@@ -6,7 +6,12 @@
 /Cargo.toml                          @Vizzori/plow-core-maintainers
 /Cargo.lock                          @Vizzori/plow-core-maintainers
 /rust-toolchain.toml                 @Vizzori/plow-core-maintainers
+# rustup takes this older name before rust-toolchain.toml.
+/rust-toolchain                      @Vizzori/plow-core-maintainers
+# Cargo's configuration can patch a dependency or replace a registry.
+/.cargo/                             @Vizzori/plow-core-maintainers
 /sealed-core.toml                    @Vizzori/plow-core-maintainers
 /tools/sealed-core-check/            @Vizzori/plow-core-maintainers
-/.github/workflows/                  @Vizzori/plow-core-maintainers
+# The workflows, and the .github/CODEOWNERS that GitHub would read instead of this file.
+/.github/                            @Vizzori/plow-core-maintainers
 /coverage.toml                       @Vizzori/plow-core-maintainers
