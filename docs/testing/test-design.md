@@ -3,7 +3,7 @@
 Phase 1 writes the integration tests and the quality gate before any implementation. The
 user reviews the tests; only then is the implementation written, behind the gate.
 
-Source of truth: the family docs, `Vizzori/docs`, branch `claude/trusting-fermi-yomwpf`, feature
+Source of truth: the family docs, `Vizzori/docs`, `main` at the pinned commit `34dba93`, feature
 FEAT-0 (`features/FEAT-0-founding-the-product-family/`), decisions in `architecture/adrs/`.
 
 ## Scope
@@ -126,10 +126,12 @@ scenario has to fail, or the line does not go in.
 ## loam
 
 loam is set up as a service repo: `loam.json` binds the service `plow` to the family docs in
-`.loam-docs`, a gitignored clone of `Vizzori/docs` (branch `claude/trusting-fermi-yomwpf`):
+`.loam-docs`, a gitignored clone of `Vizzori/docs`, checked out at the commit the suite is
+generated from:
 
 ```
-git clone --branch claude/trusting-fermi-yomwpf https://github.com/Vizzori/docs .loam-docs
+git clone https://github.com/Vizzori/docs .loam-docs
+git -C .loam-docs checkout 34dba9387bf8fb6b36c3d70eb2d76b76371f5bbe
 npx -y @ybotok/loam@0.2.0-alpha.22 doctor
 npx -y @ybotok/loam@0.2.0-alpha.22 gherkin FEAT-0 --service plow   # rewrites testing/plow-bdd/features/loam/
 ```
@@ -287,10 +289,11 @@ a row in the scenario map.
 17. **The journal and the reads.** Decided by the owner on 2026-12-19: the journal records every
     step that acts, and a read, `getTask`, `getAttempt` or `explainConfig`, adds no row of its
     own; what getAttempt finds ended it records as that event, with the caller whose read found
-    it. The family docs still say both things until the change in
-    `proposals/reads-and-journal.md` is made there through loam; its patch applies to the docs
-    branch as it stands. The suite follows the decision, and already has the step definitions for
-    the two scenarios the change extends.
+    it. The family docs say so since their commit `4d1cd9b` (`Vizzori/docs` pull request 2), which
+    is newer than the commit this suite is generated from. The suite follows the decision, and
+    already has the step definitions for the two scenarios the change extends; until the Gherkin
+    has the new lines, they are unused. Regenerating the suite from newer docs is the next task,
+    and moves the pinned commit.
 18. **The team's chat channel.** PLOW-BUDGETS alerts the team and PLOW-WAITING sends a digest
     to "the team's chat channel the config names", but no port, contract or adapter says how the
     core reaches a chat. The alert scenario is blocked on it.
