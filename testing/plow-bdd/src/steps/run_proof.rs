@@ -33,6 +33,14 @@ pub fn leaves(v: &Value, key: &str, out: &mut Vec<(String, Value)>) {
     }
 }
 
+/// The leaves of one journal row, which Postgres's `row_to_json` wrote.
+fn journal_row(row: &str) -> Vec<(String, Value)> {
+    let row: Value = serde_json::from_str(row).expect("a journal row as JSON");
+    let mut out = Vec::new();
+    leaves(&row, "", &mut out);
+    out
+}
+
 impl PlowWorld {
     /// Sets the CI's kind of run proof. The core may read the manifest only at start, so a
     /// running core is restarted when the kind changes.
@@ -48,15 +56,7 @@ impl PlowWorld {
         self.journal_text()
             .await
             .iter()
-            .filter_map(|line| {
-                line.split_once(": ")
-                    .and_then(|(_, j)| serde_json::from_str::<Value>(j).ok())
-            })
-            .map(|v| {
-                let mut out = Vec::new();
-                leaves(&v, "", &mut out);
-                out
-            })
+            .map(|row| journal_row(row))
             .collect()
     }
 
@@ -580,5 +580,29 @@ async fn nothing_handed_out(w: &mut PlowWorld) {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_journal_row_is_read_with_its_nested_json() {
+        // As Postgres writes it: no space after a column's colon, one inside a jsonb value.
+        let row = r#"{"seq":1,"kind":"claim","payload":{"proof": "signed", "execution": 1}}"#;
+        let leaves = journal_row(row);
+        assert!(
+            leaves.contains(&("proof".into(), json!("signed"))),
+            "{leaves:?}"
+        );
+        assert!(
+            leaves.contains(&("execution".into(), json!(1))),
+            "{leaves:?}"
+        );
+        assert!(
+            leaves.contains(&("kind".into(), json!("claim"))),
+            "{leaves:?}"
+        );
     }
 }
